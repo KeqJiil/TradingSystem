@@ -1,7 +1,9 @@
 namespace Matcher.Core.Books;
 
-internal readonly struct PriceLevel(long price, int quantity)
+internal struct PriceLevel(long price, int quantity, int next, int previous)
 {
     public long Price { get; } = price;
-    public int Quantity { get; } = quantity;
+    public int Quantity { get; set; } = quantity;
+    public int Next { get; set; } = next;
+    public int Previous { get; set; } = previous;
 }

@@ -1,5 +1,7 @@
 namespace Matcher.Core.Books;
 
-public sealed class OrderBook
+internal sealed class OrderBook
 {
+    public BookSide Bids { get; } = new();
+    public BookSide Asks { get; } = new();
 }
