@@ -2,19 +2,20 @@ using Matcher.Core.Books;
 
 namespace Matcher.Core;
 
-internal sealed class OrderPool
+internal sealed class OrderPool(int capacity = 1000)
 {
-    private const int Capacity = 10_000;
-
-    private readonly RestingOrder[] _orders = new RestingOrder[Capacity];
+    private int _capacity = capacity;
+    private readonly RestingOrder[] _orders = new RestingOrder[capacity];
     private int _count;
-    private FreeList _freeList = new();
+    private FreeList _freeList = new(capacity);
+    
+    public ref RestingOrder Get(int slot) => ref _orders[slot];
 
     public int Rent(in RestingOrder order)
     {
-        if (_count == Capacity && _freeList.Offset == 0) return -1;
+        if (_count == _capacity && _freeList.Offset == 0) return -1;
 
-        if (_count != Capacity)
+        if (_count != _capacity)
         {
             _orders[_count] = order;
             return _count++;
@@ -40,10 +41,10 @@ internal sealed class OrderPool
         return 0;
     }
 
-    private struct FreeList()
+    private struct FreeList(int capacity)
     {
         public int Offset = 0;
-        private readonly int[] _freeList = new int[Capacity];
+        private readonly int[] _freeList = new int[capacity];
 
         public void Add(int index)
         {

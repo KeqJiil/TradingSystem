@@ -2,11 +2,11 @@ using Matcher.Core.Enums;
 
 namespace Matcher.Core.Books;
 
-internal sealed class BookSide(bool asks)
+internal sealed class BookSide(bool asks, int maxLevels = 10_000)
 {
-    private const int MaxLevels = 10_000;
+    private int _maxLevels = maxLevels;
     
-    private readonly PriceLevel[] _levels = new PriceLevel[MaxLevels];
+    private readonly PriceLevel[] _levels = new PriceLevel[maxLevels];
     private int _count;
     
     public bool IsEmpty => _count == 0;
@@ -14,11 +14,6 @@ internal sealed class BookSide(bool asks)
     public Errors AddLevel(in PriceLevel level, out int index)
     {
         index = -1;
-        
-        if (_count >= MaxLevels)
-        {
-            return Errors.CapacityExceeded;
-        }
 
         var currentLevel = _count - 1;
         
@@ -31,6 +26,11 @@ internal sealed class BookSide(bool asks)
         {
             index = currentLevel;
             return Errors.None;
+        }
+        
+        if (_count >= _maxLevels)
+        {
+            return Errors.CapacityExceeded;
         }
         
         var insertAt = currentLevel + 1;
