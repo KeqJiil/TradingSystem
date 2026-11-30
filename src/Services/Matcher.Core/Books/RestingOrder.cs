@@ -9,6 +9,8 @@ internal struct RestingOrder(Guid orderId, Guid userId, long price, int remainin
     public long Price { get; } = price;
     private int _remaining = remaining;
     public OrderSide Side { get; } = side;
+    public int Next { get; set; } = next;
+    public int Prev { get; set; } = prev;
 
     public int Remaining => _remaining;
 
