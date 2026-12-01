@@ -144,16 +144,49 @@ public class OrderBookTests
     [Fact]
     public void Apply_PoolFull_ReturnsCapacityExceededAndBookUnchanged()
     {
+        var order = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Sell);
+        
+        var pool = new OrderPool(0);
+        var book = new OrderBook(pool, 1000);
+
+        var res = book.Apply(in order, out _);
+        
+        Assert.Equal(Errors.CapacityExceeded, res);
+        Assert.True(book.Asks.IsEmpty);
+        Assert.True(book.Bids.IsEmpty);
     }
 
     [Fact]
     public void Apply_SideFullNewPrice_ReturnsCapacityExceededAndFreesSlot()
     {
+        var order = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Sell);
+        
+        var pool = new OrderPool(1);
+        var book = new OrderBook(pool, 0);
+
+        var res = book.Apply(in order, out var slot);
+
+        Assert.Equal(-1, slot);
+        Assert.Equal(Errors.CapacityExceeded, res);
+        Assert.Equal(order, pool.Get(0));
     }
 
     [Fact]
     public void Apply_SideFullExistingPrice_AppendsToLevelQueue()
     {
+        var order = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Buy);
+        var order2 = CreateOrder(price: 100, r: 5, orderSide: OrderSide.Buy);
+
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 1);
+
+        book.Apply(in order, out var slot);
+        var res = book.Apply(in order2, out var slot2);
+
+        Assert.Equal(Errors.None, res);
+        Assert.Equal(new PriceLevel(100, 15, slot, slot2), book.Bids[0]);
+        Assert.Equal(slot2, pool.Get(slot).Next);
+        Assert.Equal(-1, pool.Get(slot2).Next);
     }
 
     [Fact]
