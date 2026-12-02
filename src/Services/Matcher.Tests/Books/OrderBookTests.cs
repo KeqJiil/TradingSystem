@@ -115,17 +115,19 @@ public class OrderBookTests
     [Fact]
     public void Apply_DifferentPrices_KeepsSeparateQueues()
     {
-        var order = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Sell);
-        var order2 = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Buy);
-        
+        var order = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Buy);
+        var order2 = CreateOrder(price: 101, r: 5, orderSide: OrderSide.Buy);
+
         var pool = new OrderPool();
         var book = new OrderBook(pool, 1000);
 
-        book.Apply(in order, out _);
-        book.Apply(in order2, out _);
-        
-        Assert.Equal(-1, pool.Get(0).Next);
-        Assert.Equal(-1, pool.Get(1).Next);
+        book.Apply(in order, out var slot);
+        book.Apply(in order2, out var slot2);
+
+        Assert.Equal(new PriceLevel(100, 10, slot, slot), book.Bids[0]);
+        Assert.Equal(new PriceLevel(101, 5, slot2, slot2), book.Bids[1]);
+        Assert.Equal(-1, pool.Get(slot).Next);
+        Assert.Equal(-1, pool.Get(slot2).Next);
     }
 
     [Fact]
@@ -160,15 +162,21 @@ public class OrderBookTests
     public void Apply_SideFullNewPrice_ReturnsCapacityExceededAndFreesSlot()
     {
         var order = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Sell);
-        
-        var pool = new OrderPool(1);
-        var book = new OrderBook(pool, 0);
+        var rejected = CreateOrder(price: 101, r: 5, orderSide: OrderSide.Sell);
+        var order3 = CreateOrder(price: 100, r: 3, orderSide: OrderSide.Sell);
 
-        var res = book.Apply(in order, out var slot);
+        var pool = new OrderPool(2);
+        var book = new OrderBook(pool, 1);
 
-        Assert.Equal(-1, slot);
-        Assert.Equal(Errors.CapacityExceeded, res);
-        Assert.Equal(order, pool.Get(0));
+        book.Apply(in order, out var slot);
+        var rejectedRes = book.Apply(in rejected, out var rejectedSlot);
+        var res = book.Apply(in order3, out var slot3);
+
+        Assert.Equal(Errors.CapacityExceeded, rejectedRes);
+        Assert.Equal(-1, rejectedSlot);
+        Assert.Equal(Errors.None, res);
+        Assert.Equal(new PriceLevel(100, 13, slot, slot3), book.Asks[0]);
+        Assert.Equal(slot3, pool.Get(slot).Next);
     }
 
     [Fact]
@@ -216,6 +224,11 @@ public class OrderBookTests
 
     [Fact]
     public void Fill_EmptySide_ReturnsZero()
+    {
+    }
+
+    [Fact]
+    public void Fill_PriceNotCrossing_ReturnsZeroAndBookUnchanged()
     {
     }
 

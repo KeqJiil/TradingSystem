@@ -7,9 +7,42 @@ internal sealed class OrderBook(OrderPool pool, int maxLevels)
     public BookSide Bids { get; } = new(false, maxLevels);
     public BookSide Asks { get; } = new(true, maxLevels);
 
-    public Errors Fill(in RestingOrder order)
+    public int Fill(OrderSide side, long limitPrice, int maxQuantity, out Guid counterOrderId, out long price)
     {
-        throw new NotImplementedException();
+        var bookSide = side == OrderSide.Buy ? Asks : Bids;
+        
+        price = -1;
+        counterOrderId = Guid.Empty;
+        
+        if (bookSide.IsEmpty) return 0;
+        
+        ref var peeked = ref bookSide.Peek();
+
+        if (ComparePrice(limitPrice, peeked.Price, side == OrderSide.Buy))
+        {
+            return 0;
+        }
+        
+        ref var head = ref pool.Get(peeked.Head);          
+        var q = Math.Min(head.Remaining, maxQuantity);             
+
+        counterOrderId = head.OrderId;                    
+        price = peeked.Price;
+
+        head.Reduce(q);
+        peeked.Quantity -= q;
+
+        if (head.Remaining == 0)                   
+        {
+            var oldHeadIdx = peeked.Head;
+            peeked.Head = head.Next;                   
+            if (peeked.Head == -1) peeked.Tail = -1;
+            pool.Return(ref oldHeadIdx);
+        }
+
+        if (peeked.Head == -1) bookSide.PopLevel();
+
+        return q;
     }
 
     public Errors Apply(in RestingOrder order, out int slot)
@@ -50,5 +83,10 @@ internal sealed class OrderBook(OrderPool pool, int maxLevels)
 
         level.Tail = slot;
         level.Quantity += order.Remaining;
+    }
+    
+    private static bool ComparePrice(long left, long right, bool asks)
+    {
+        return asks ? left < right : left > right;
     }
 }
