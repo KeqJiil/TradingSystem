@@ -225,6 +225,14 @@ public class OrderBookTests
     [Fact]
     public void Fill_EmptySide_ReturnsZero()
     {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 1);
+
+        var a = book.Fill(OrderSide.Buy, 100, 10, out var guid, out var price);
+        
+        Assert.Equal(0, a);
+        Assert.Equal(Guid.Empty, guid);
+        Assert.Equal(-1, price);
     }
 
     [Fact]
