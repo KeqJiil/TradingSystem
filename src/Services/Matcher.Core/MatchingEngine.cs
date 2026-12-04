@@ -29,6 +29,7 @@ public sealed class MatchingEngine
 
     public ReadOnlySpan<MatcherEvent> Process(in IncomingEvent cmd)
     {
+        
         _count = 0;
 
         var result = cmd.IncomingEventKind switch

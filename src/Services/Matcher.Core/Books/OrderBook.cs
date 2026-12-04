@@ -35,8 +35,9 @@ internal sealed class OrderBook(OrderPool pool, int maxLevels)
         if (head.Remaining == 0)                   
         {
             var oldHeadIdx = peeked.Head;
-            peeked.Head = head.Next;                   
+            peeked.Head = head.Next;
             if (peeked.Head == -1) peeked.Tail = -1;
+            if (peeked.Head != -1) pool.Get(peeked.Head).Prev = -1;
             pool.Return(ref oldHeadIdx);
         }
 
@@ -75,6 +76,7 @@ internal sealed class OrderBook(OrderPool pool, int maxLevels)
     {
         ref var order = ref pool.Get(slot);
         order.Next = -1;
+        order.Prev = level.Tail;
 
         if (level.Tail == -1)
             level.Head = slot;
