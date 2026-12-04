@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using Matcher.Core.Books;
 using Matcher.Core.Commands;
 using Matcher.Core.Enums;
@@ -10,32 +12,92 @@ public sealed class MatchingEngine
     private readonly MatcherEvent[] _events;
     private int _count;
     private readonly OrderPool _pool;
-    private readonly OrderBook _orderBook;
+    private readonly OrderBook[] _books;
+    private int _availableBookIndex;
 
-    public MatchingEngine(int poolCapacity = 10000, int bookCapacity = 10000)
+    public MatchingEngine(int poolCapacity = 10000, int maxLevels = 10000, int maxInstruments = 100,
+        int[]? maxLevelsByStock = null)
     {
         _events = new MatcherEvent[poolCapacity + 2];
         _pool = new OrderPool(poolCapacity);
-        _orderBook = new OrderBook(_pool, bookCapacity);
+        _books = new OrderBook[maxInstruments +
+                               10]; // if new stock is added during runtime we will have extra space for it
+        _availableBookIndex = maxInstruments;
+        for (var i = 0; i < maxInstruments; i++)
+            _books[i] = new OrderBook(_pool, maxLevelsByStock is not null ? maxLevelsByStock[i] : maxLevels);
     }
 
     public ReadOnlySpan<MatcherEvent> Process(in IncomingEvent cmd)
     {
         _count = 0;
 
+        var result = cmd.IncomingEventKind switch
+        {
+            IncomingEventKind.PlaceOrderRequest => PlaceOrder(cmd),
+            IncomingEventKind.CancelRequest => CancelOrder(cmd),
+            _ => Fatal<Errors>(cmd.IncomingEventKind, cmd.OrderId)
+        };
 
         return _events.AsSpan(0, _count);
     }
 
-    private Errors ExecuteTrade(in IncomingEvent cmd)
+    private Errors CancelOrder(in IncomingEvent cmd)
+    {
+        throw new NotImplementedException();
+    }
+
+    private Errors PlaceOrder(in IncomingEvent cmd)
+    {
+        if ((uint)cmd.StockIndex >= (uint)_availableBookIndex)
+        {
+            Emit(MatcherEvent.Rejected(cmd.OrderId, Reason.UnknownInstrument));
+            return Errors.None;
+        }
+
+        if (cmd.Price <= 0 && cmd.OrderType == OrderType.Limit)
+        {
+            Emit(MatcherEvent.Rejected(cmd.OrderId, Reason.InvalidPrice));
+            return Errors.None;
+        }
+
+        if (cmd.Quantity <= 0)
+        {
+            Emit(MatcherEvent.Rejected(cmd.OrderId, Reason.InvalidQuantity));
+            return Errors.None;
+        }
+
+        if (cmd.OrderType == OrderType.Market && cmd.TimeInForce is TimeInForce.Day or TimeInForce.Gtc)
+        {
+            Emit(MatcherEvent.Rejected(cmd.OrderId, Reason.InvalidTimeInForce));
+            return Errors.None;
+        }
+
+        var book = _books[cmd.StockIndex];
+        
+        Emit(MatcherEvent.Accepted(cmd.OrderId));
+        var result = ExecuteTrade(cmd, book);
+
+        if (result == Errors.CapacityExceeded && _count == 1)
+        {
+            _count = 0; 
+            Emit(MatcherEvent.Rejected(cmd.OrderId, Reason.CapacityExceeded));
+        }
+        else if (result == Errors.CapacityExceeded)
+            Emit(MatcherEvent.Canceled(cmd.OrderId, Reason.CapacityExceeded));
+        
+        return result;
+    }
+
+    private Errors ExecuteTrade(in IncomingEvent cmd, OrderBook book)
     {
         var remaining = cmd.Quantity;
         var limit = cmd.OrderType == OrderType.Limit ? cmd.Price : cmd.OrderSide == OrderSide.Buy ? long.MaxValue : 0;
-        ushort tradeIndex = 0;
+        var tradeIndex = 0;
 
         while (remaining > 0)
         {
-            var executed = _orderBook.Fill(cmd.OrderSide, limit, remaining, out var counterOrderId, out var price);
+            var executed = book
+                .Fill(cmd.OrderSide, limit, remaining, out var counterOrderId, out var price);
             if (executed == 0) break;
             remaining -= executed;
             Emit(MatcherEvent.Filled(cmd.OrderId, counterOrderId, price, executed, tradeIndex++));
@@ -56,7 +118,7 @@ public sealed class MatchingEngine
         }
 
         var restingOrder = new RestingOrder(cmd.OrderId, cmd.UserId, cmd.Price, remaining, cmd.OrderSide, -1, -1);
-        var result = _orderBook.Apply(in restingOrder, out _);
+        var result = book.Apply(in restingOrder, out _);
 
         return result;
     }
@@ -64,5 +126,12 @@ public sealed class MatchingEngine
     private void Emit(in MatcherEvent evt)
     {
         _events[_count++] = evt;
+    }
+
+    [DoesNotReturn]
+    private static TErrors Fatal<TErrors>(IncomingEventKind kind, Guid commandId) where TErrors : struct
+    {
+        Environment.FailFast($"Unknown IncomingEventKind: {(int)kind} ({kind}), cmd={commandId}");
+        throw new UnreachableException();
     }
 }

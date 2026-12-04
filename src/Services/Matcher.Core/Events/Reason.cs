@@ -13,5 +13,7 @@ public enum Reason : byte
     NoLiquidity = 8,
     FokNotFilled = 9,
     SelfTrade = 10,
-    NotFound = 11
+    NotFound = 11,
+    UnknownInstrument = 12,
+    InvalidTimeInForce = 13
 }

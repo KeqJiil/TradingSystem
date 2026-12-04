@@ -5,7 +5,7 @@ public readonly record struct MatcherEvent(
     Guid CounterOrderId,
     long Price,
     int Quantity,
-    ushort TradeIndex,
+    int TradeIndex,
     EventKind EventKind,
     Reason Reason)
 {
@@ -14,7 +14,7 @@ public readonly record struct MatcherEvent(
         Guid counterOrderId,
         long price,
         int quantity,
-        ushort tradeIndex)
+        int tradeIndex)
     {
         return new MatcherEvent(
             orderId,
@@ -37,6 +37,46 @@ public readonly record struct MatcherEvent(
             0,
             0,
             EventKind.Canceled,
+            reason);
+    }
+
+    public static MatcherEvent Rejected(
+        Guid orderId,
+        Reason reason)
+    {
+        return new MatcherEvent(
+            orderId,
+            Guid.Empty,
+            0,
+            0,
+            0,
+            EventKind.Rejected,
+            reason);
+    }
+
+    public static MatcherEvent Accepted(
+        Guid orderId)
+    {
+        return new MatcherEvent(
+            orderId,
+            Guid.Empty,
+            0,
+            0,
+            0,
+            EventKind.Accepted,
+            Reason.None);
+    }
+    
+    public static MatcherEvent CancelRejected(
+        Guid orderId, Reason reason)
+    {
+        return new MatcherEvent(
+            orderId,
+            Guid.Empty,
+            0,
+            0,
+            0,
+            EventKind.CancelRejected,
             reason);
     }
 };
