@@ -29,7 +29,6 @@ public sealed class MatchingEngine
 
     public ReadOnlySpan<MatcherEvent> Process(in IncomingEvent cmd)
     {
-        
         _count = 0;
 
         var result = cmd.IncomingEventKind switch
@@ -44,7 +43,14 @@ public sealed class MatchingEngine
 
     private Errors CancelOrder(in IncomingEvent cmd)
     {
-        throw new NotImplementedException();
+        if ((uint)cmd.StockIndex >= (uint)_availableBookIndex)
+        {
+            Emit(MatcherEvent.CancelRejected(cmd.OrderId, Reason.UnknownInstrument));
+            return Errors.None;
+        }
+
+        Emit(MatcherEvent.CancelRejected(cmd.OrderId, Reason.NotFound));
+        return Errors.None;
     }
 
     private Errors PlaceOrder(in IncomingEvent cmd)
@@ -75,17 +81,28 @@ public sealed class MatchingEngine
 
         var book = _books[cmd.StockIndex];
         
+        var limit = cmd.OrderType == OrderType.Limit ? cmd.Price : cmd.OrderSide == OrderSide.Buy ? long.MaxValue : 0;
+        
+        if (cmd.TimeInForce == TimeInForce.Fok && !book.CanFill(cmd.OrderSide, limit, cmd.Quantity))
+        {
+            Emit(MatcherEvent.Rejected(cmd.OrderId, Reason.FokNotFilled));
+            return Errors.None;
+        }
+
         Emit(MatcherEvent.Accepted(cmd.OrderId));
+        
         var result = ExecuteTrade(cmd, book);
 
         if (result == Errors.CapacityExceeded && _count == 1)
         {
-            _count = 0; 
+            _count = 0;
             Emit(MatcherEvent.Rejected(cmd.OrderId, Reason.CapacityExceeded));
         }
         else if (result == Errors.CapacityExceeded)
+        {
             Emit(MatcherEvent.Canceled(cmd.OrderId, Reason.CapacityExceeded));
-        
+        }
+
         return result;
     }
 

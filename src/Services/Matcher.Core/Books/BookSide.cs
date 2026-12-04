@@ -9,6 +9,7 @@ internal sealed class BookSide(bool asks, int maxLevels = 10_000)
     private readonly PriceLevel[] _levels = new PriceLevel[maxLevels];
     private int _count;
 
+    public int Count => _count;
     public bool IsEmpty => _count == 0;
 
     public Errors AddLevel(in PriceLevel level, out int index)
