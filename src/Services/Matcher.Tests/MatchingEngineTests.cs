@@ -1,0 +1,374 @@
+using Matcher.Core;
+using Matcher.Core.Commands;
+using Matcher.Core.Enums;
+using Matcher.Core.Events;
+using Xunit;
+
+namespace Matcher.Tests;
+
+public class MatchingEngineTests
+{
+    private const int MaxInstruments = 2;
+
+    [Theory]
+    [InlineData(MaxInstruments)]
+    [InlineData(MaxInstruments + 5)]
+    [InlineData(-1)]
+    public void Process_UnknownStockIndex_RejectsUnknownInstrument(int stock)
+    {
+        var cmd = Limit(OrderSide.Buy, 100, 10, stock: stock);
+
+        Assert.Equal([MatcherEvent.Rejected(cmd.OrderId, Reason.UnknownInstrument)], Run(CreateEngine(), cmd));
+    }
+
+    [Fact]
+    public void Process_ZeroQuantity_RejectsInvalidQuantity()
+    {
+        var cmd = Limit(OrderSide.Buy, 100, 0);
+
+        Assert.Equal([MatcherEvent.Rejected(cmd.OrderId, Reason.InvalidQuantity)], Run(CreateEngine(), cmd));
+    }
+
+    [Fact]
+    public void Process_LimitZeroPrice_RejectsInvalidPrice()
+    {
+        var cmd = Limit(OrderSide.Buy, 0, 10);
+
+        Assert.Equal([MatcherEvent.Rejected(cmd.OrderId, Reason.InvalidPrice)], Run(CreateEngine(), cmd));
+    }
+
+    [Theory]
+    [InlineData(TimeInForce.Gtc)]
+    [InlineData(TimeInForce.Day)]
+    public void Process_MarketWithRestingTimeInForce_RejectsInvalidTimeInForce(TimeInForce tif)
+    {
+        var cmd = Market(OrderSide.Buy, 10, tif);
+
+        Assert.Equal([MatcherEvent.Rejected(cmd.OrderId, Reason.InvalidTimeInForce)], Run(CreateEngine(), cmd));
+    }
+
+    [Fact]
+    public void Process_LimitNoLiquidity_EmitsAcceptedAndRests()
+    {
+        var engine = CreateEngine();
+        var buy = Limit(OrderSide.Buy, 100, 10);
+
+        Assert.Equal([MatcherEvent.Accepted(buy.OrderId)], Run(engine, buy));
+        Assert.Equal([(100L, 10, buy.OrderId)], Bids(engine));
+    }
+
+    [Fact]
+    public void Process_LimitBuySweepsTwoAskLevels_FillsAtMakerPricesWithTradeIndexes()
+    {
+        var engine = CreateEngine();
+        var maker1 = Seed(engine, OrderSide.Sell, 100, 5);
+        var maker2 = Seed(engine, OrderSide.Sell, 101, 5);
+        var taker = Limit(OrderSide.Buy, 105, 10);
+
+        var events = Run(engine, taker);
+
+        Assert.Equal(
+            [MatcherEvent.Accepted(taker.OrderId), MatcherEvent.Filled(taker.OrderId, maker1.OrderId, 100, 5, 0),
+             MatcherEvent.Filled(taker.OrderId, maker2.OrderId, 101, 5, 1)], events);
+        Assert.Empty(Asks(engine));
+        Assert.Empty(Bids(engine));
+    }
+
+    [Fact]
+    public void Process_LimitSellSweepsTwoBidLevels_FillsFromHighestBidDownwards()
+    {
+        var engine = CreateEngine();
+        var maker1 = Seed(engine, OrderSide.Buy, 100, 5);
+        var maker2 = Seed(engine, OrderSide.Buy, 101, 5);
+        var taker = Limit(OrderSide.Sell, 99, 10);
+
+        var events = Run(engine, taker);
+
+        Assert.Equal(
+            [MatcherEvent.Accepted(taker.OrderId), MatcherEvent.Filled(taker.OrderId, maker2.OrderId, 101, 5, 0),
+             MatcherEvent.Filled(taker.OrderId, maker1.OrderId, 100, 5, 1)], events);
+        Assert.Empty(Asks(engine));
+        Assert.Empty(Bids(engine));
+    }
+
+    [Fact]
+    public void Process_LimitPartiallyFilled_RestsRemainderAtLimitPrice()
+    {
+        var engine = CreateEngine();
+        var maker = Seed(engine, OrderSide.Sell, 100, 10);
+        var taker = Limit(OrderSide.Buy, 101, 15);
+
+        var events = Run(engine, taker);
+
+        Assert.Equal(
+            [MatcherEvent.Accepted(taker.OrderId), MatcherEvent.Filled(taker.OrderId, maker.OrderId, 100, 10, 0)],
+            events);
+        Assert.Equal([(101L, 5, taker.OrderId)], Bids(engine));
+    }
+
+    [Fact]
+    public void Process_LimitBeyondBestAsks_StopsAtLimitPriceAndRestsRemainder()
+    {
+        var engine = CreateEngine();
+        var ask101 = Seed(engine, OrderSide.Sell, 101, 5);
+        var ask105 = Seed(engine, OrderSide.Sell, 105, 5);
+        var taker = Limit(OrderSide.Buy, 102, 8);
+
+        var events = Run(engine, taker);
+
+        Assert.Equal(
+            [MatcherEvent.Accepted(taker.OrderId), MatcherEvent.Filled(taker.OrderId, ask101.OrderId, 101, 5, 0)],
+            events);
+        Assert.Equal([(102L, 3, taker.OrderId)], Bids(engine));
+        Assert.Equal([(105L, 5, ask105.OrderId)], Asks(engine));
+    }
+
+    [Fact]
+    public void Process_IocPartiallyFilled_CancelsRemainderAndDoesNotRest()
+    {
+        var engine = CreateEngine();
+        var maker = Seed(engine, OrderSide.Sell, 100, 3);
+        var taker = Limit(OrderSide.Buy, 100, 5, TimeInForce.Ioc);
+
+        var events = Run(engine, taker);
+
+        Assert.Equal(
+            [MatcherEvent.Accepted(taker.OrderId), MatcherEvent.Filled(taker.OrderId, maker.OrderId, 100, 3, 0),
+             MatcherEvent.Canceled(taker.OrderId, Reason.IocRemainder)], events);
+        Assert.Empty(Bids(engine));
+    }
+
+    [Fact]
+    public void Process_MarketIntoEmptyBook_CancelsNoLiquidity()
+    {
+        var cmd = Market(OrderSide.Buy, 10);
+
+        var events = Run(CreateEngine(), cmd);
+
+        Assert.Equal([MatcherEvent.Accepted(cmd.OrderId), MatcherEvent.Canceled(cmd.OrderId, Reason.NoLiquidity)],
+            events);
+    }
+
+    [Fact]
+    public void Process_MarketBuyPartiallyFilled_FillsThenCancelsNoLiquidity()
+    {
+        var engine = CreateEngine();
+        var maker = Seed(engine, OrderSide.Sell, 100, 3);
+        var taker = Market(OrderSide.Buy, 5);
+
+        var events = Run(engine, taker);
+
+        Assert.Equal(
+            [MatcherEvent.Accepted(taker.OrderId), MatcherEvent.Filled(taker.OrderId, maker.OrderId, 100, 3, 0),
+             MatcherEvent.Canceled(taker.OrderId, Reason.NoLiquidity)], events);
+    }
+
+    [Fact]
+    public void Process_PoolFullNoTradePossible_RejectsCapacityExceeded()
+    {
+        var engine = CreateEngine(poolCapacity: 1);
+        Seed(engine, OrderSide.Sell, 100, 1);
+        var cmd = Limit(OrderSide.Buy, 99, 1);
+
+        Assert.Equal([MatcherEvent.Rejected(cmd.OrderId, Reason.CapacityExceeded)], Run(engine, cmd));
+    }
+
+    [Fact]
+    public void Process_RemainderNeedsNewLevelWhenSideFull_CancelsCapacityExceeded()
+    {
+        var engine = CreateEngine(maxLevels: 2);
+        var bid98 = Seed(engine, OrderSide.Buy, 98, 5);
+        var bid99 = Seed(engine, OrderSide.Buy, 99, 5);
+        var ask = Seed(engine, OrderSide.Sell, 100, 5);
+        var taker = Limit(OrderSide.Buy, 100, 10);
+
+        var events = Run(engine, taker);
+
+        Assert.Equal(
+            [MatcherEvent.Accepted(taker.OrderId), MatcherEvent.Filled(taker.OrderId, ask.OrderId, 100, 5, 0),
+             MatcherEvent.Canceled(taker.OrderId, Reason.CapacityExceeded)], events);
+        Assert.Equal([(99L, 5, bid99.OrderId), (98L, 5, bid98.OrderId)], Bids(engine));
+    }
+
+    [Fact]
+    public void Process_PoolFullTradeFreesSlot_RestsRemainder()
+    {
+        var engine = CreateEngine(poolCapacity: 1);
+        var maker = Seed(engine, OrderSide.Sell, 100, 10);
+        var taker = Limit(OrderSide.Buy, 100, 15);
+
+        var events = Run(engine, taker);
+
+        Assert.Equal(
+            [MatcherEvent.Accepted(taker.OrderId), MatcherEvent.Filled(taker.OrderId, maker.OrderId, 100, 10, 0)],
+            events);
+        Assert.Equal([(100L, 5, taker.OrderId)], Bids(engine));
+    }
+
+    [Fact]
+    public void Process_CalledTwice_SecondSpanContainsOnlySecondCommandEvents()
+    {
+        var engine = CreateEngine();
+        var first = Limit(OrderSide.Buy, 100, 10);
+        var second = Limit(OrderSide.Sell, 100, 10);
+
+        var firstEvents = Run(engine, first);
+        var secondEvents = Run(engine, second);
+
+        Assert.Equal([MatcherEvent.Accepted(first.OrderId)], firstEvents);
+        Assert.Equal(
+            [MatcherEvent.Accepted(second.OrderId), MatcherEvent.Filled(second.OrderId, first.OrderId, 100, 10, 0)],
+            secondEvents);
+    }
+
+    [Fact]
+    public void Process_FokLimitEnoughLiquidity_FillsFullyAndDoesNotRest()
+    {
+        var engine = CreateEngine();
+        var maker1 = Seed(engine, OrderSide.Sell, 100, 5);
+        var maker2 = Seed(engine, OrderSide.Sell, 101, 5);
+        var taker = Limit(OrderSide.Buy, 101, 8, TimeInForce.Fok);
+
+        var events = Run(engine, taker);
+
+        Assert.Equal(
+            [MatcherEvent.Accepted(taker.OrderId), MatcherEvent.Filled(taker.OrderId, maker1.OrderId, 100, 5, 0),
+             MatcherEvent.Filled(taker.OrderId, maker2.OrderId, 101, 3, 1)], events);
+        Assert.Empty(Bids(engine));
+        Assert.Equal([(101L, 2, maker2.OrderId)], Asks(engine));
+    }
+
+    [Fact]
+    public void Process_FokLimitNotEnoughLiquidity_RejectsAndLeavesBookUnchanged()
+    {
+        var engine = CreateEngine();
+        var maker1 = Seed(engine, OrderSide.Sell, 100, 5);
+        var maker2 = Seed(engine, OrderSide.Sell, 101, 5);
+        var taker = Limit(OrderSide.Buy, 101, 11, TimeInForce.Fok);
+
+        Assert.Equal([MatcherEvent.Rejected(taker.OrderId, Reason.FokNotFilled)], Run(engine, taker));
+        Assert.Equal([(100L, 5, maker1.OrderId), (101L, 5, maker2.OrderId)], Asks(engine));
+    }
+
+    [Fact]
+    public void Process_FokLimitLiquidityPartlyBeyondLimit_RejectsAndLeavesBookUnchanged()
+    {
+        var engine = CreateEngine();
+        var maker1 = Seed(engine, OrderSide.Sell, 100, 5);
+        var maker2 = Seed(engine, OrderSide.Sell, 105, 10);
+        var taker = Limit(OrderSide.Buy, 101, 10, TimeInForce.Fok);
+
+        Assert.Equal([MatcherEvent.Rejected(taker.OrderId, Reason.FokNotFilled)], Run(engine, taker));
+        Assert.Equal([(100L, 5, maker1.OrderId), (105L, 10, maker2.OrderId)], Asks(engine));
+    }
+
+    [Fact]
+    public void Process_FokMarketBuyEnoughLiquidity_FillsFully()
+    {
+        var engine = CreateEngine();
+        var maker1 = Seed(engine, OrderSide.Sell, 100, 5);
+        var maker2 = Seed(engine, OrderSide.Sell, 500, 5);
+        var taker = Market(OrderSide.Buy, 10, TimeInForce.Fok);
+
+        var events = Run(engine, taker);
+
+        Assert.Equal(
+            [MatcherEvent.Accepted(taker.OrderId), MatcherEvent.Filled(taker.OrderId, maker1.OrderId, 100, 5, 0),
+             MatcherEvent.Filled(taker.OrderId, maker2.OrderId, 500, 5, 1)], events);
+        Assert.Empty(Asks(engine));
+    }
+
+    [Fact]
+    public void Process_FokMarketSellEnoughLiquidity_FillsFully()
+    {
+        var engine = CreateEngine();
+        var maker1 = Seed(engine, OrderSide.Buy, 100, 5);
+        var maker2 = Seed(engine, OrderSide.Buy, 1, 5);
+        var taker = Market(OrderSide.Sell, 10, TimeInForce.Fok);
+
+        var events = Run(engine, taker);
+
+        Assert.Equal(
+            [MatcherEvent.Accepted(taker.OrderId), MatcherEvent.Filled(taker.OrderId, maker1.OrderId, 100, 5, 0),
+             MatcherEvent.Filled(taker.OrderId, maker2.OrderId, 1, 5, 1)], events);
+        Assert.Empty(Bids(engine));
+    }
+
+    [Fact]
+    public void Process_FokLargerThanWholeSide_RejectsFokNotFilled()
+    {
+        var engine = CreateEngine();
+        var maker = Seed(engine, OrderSide.Sell, 100, 5);
+        var taker = Limit(OrderSide.Buy, 100, 1000, TimeInForce.Fok);
+
+        Assert.Equal([MatcherEvent.Rejected(taker.OrderId, Reason.FokNotFilled)], Run(engine, taker));
+        Assert.Equal([(100L, 5, maker.OrderId)], Asks(engine));
+    }
+
+    [Fact]
+    public void Process_CancelExistingStock_RejectsNotFound()
+    {
+        var cmd = Cancel();
+
+        Assert.Equal([MatcherEvent.CancelRejected(cmd.OrderId, Reason.NotFound)], Run(CreateEngine(), cmd));
+    }
+
+    [Fact]
+    public void Process_CancelUnknownStock_RejectsUnknownInstrument()
+    {
+        var cmd = Cancel(stock: MaxInstruments);
+
+        Assert.Equal([MatcherEvent.CancelRejected(cmd.OrderId, Reason.UnknownInstrument)], Run(CreateEngine(), cmd));
+    }
+
+    private static MatchingEngine CreateEngine(int poolCapacity = 100, int maxLevels = 100) =>
+        new MatchingEngine(poolCapacity: poolCapacity, maxLevels: maxLevels, maxInstruments: MaxInstruments);
+
+    private static IncomingEvent Limit(OrderSide side, long price, int quantity,
+        TimeInForce tif = TimeInForce.Gtc, int stock = 0)
+    {
+        return new IncomingEvent(Guid.NewGuid(), Guid.NewGuid(), 0, price, stock, quantity, OrderType.Limit, side,
+            tif, IncomingEventKind.PlaceOrderRequest);
+    }
+
+    private static IncomingEvent Market(OrderSide side, int quantity, TimeInForce tif = TimeInForce.Ioc,
+        int stock = 0)
+    {
+        return new IncomingEvent(Guid.NewGuid(), Guid.NewGuid(), 0, 0, stock, quantity, OrderType.Market, side,
+            tif, IncomingEventKind.PlaceOrderRequest);
+    }
+
+    private static IncomingEvent Cancel(int stock = 0)
+    {
+        return new IncomingEvent(Guid.NewGuid(), Guid.NewGuid(), 0, 0, stock, 0, OrderType.Limit, OrderSide.Buy,
+            TimeInForce.Gtc, IncomingEventKind.CancelRequest);
+    }
+
+    private static MatcherEvent[] Run(MatchingEngine engine, in IncomingEvent cmd) =>
+        engine.Process(cmd).ToArray();
+
+    private static IncomingEvent Seed(MatchingEngine engine, OrderSide side, long price, int quantity)
+    {
+        var cmd = Limit(side, price, quantity);
+        Assert.Equal([MatcherEvent.Accepted(cmd.OrderId)], Run(engine, cmd));
+        return cmd;
+    }
+
+    private static (long Price, int Quantity, Guid Maker)[] Asks(MatchingEngine engine) =>
+        Sweep(engine, OrderSide.Buy);
+
+    private static (long Price, int Quantity, Guid Maker)[] Bids(MatchingEngine engine) =>
+        Sweep(engine, OrderSide.Sell);
+
+    private static (long Price, int Quantity, Guid Maker)[] Sweep(MatchingEngine engine, OrderSide side)
+    {
+        var cmd = Market(side, int.MaxValue / 2);
+        var events = Run(engine, cmd);
+
+        Assert.Equal(MatcherEvent.Accepted(cmd.OrderId), events[0]);
+        Assert.Equal(MatcherEvent.Canceled(cmd.OrderId, Reason.NoLiquidity), events[^1]);
+        var fills = events[1..^1];
+        Assert.All(fills, e => Assert.Equal(EventKind.Filled, e.EventKind));
+        return fills.Select(e => (e.Price, e.Quantity, e.CounterOrderId)).ToArray();
+    }
+}
