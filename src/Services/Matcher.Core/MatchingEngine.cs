@@ -35,7 +35,7 @@ public sealed class MatchingEngine
         {
             IncomingEventKind.PlaceOrderRequest => PlaceOrder(cmd),
             IncomingEventKind.CancelRequest => CancelOrder(cmd),
-            _ => Fatal<Errors>(cmd.IncomingEventKind, cmd.OrderId)
+            _ => FailFast.Fatal<Errors>($"Unknown IncomingEventKind: {(int)cmd.IncomingEventKind} ({cmd.IncomingEventKind}), cmd={cmd.OrderId}")
         };
 
         return _events.AsSpan(0, _count);
@@ -145,11 +145,21 @@ public sealed class MatchingEngine
     {
         _events[_count++] = evt;
     }
+}
 
+internal static class FailFast
+{
     [DoesNotReturn]
-    private static TErrors Fatal<TErrors>(IncomingEventKind kind, Guid commandId) where TErrors : struct
+    public static TErrors Fatal<TErrors>(string message) where TErrors : struct
     {
-        Environment.FailFast($"Unknown IncomingEventKind: {(int)kind} ({kind}), cmd={commandId}");
+        Environment.FailFast(message);
+        throw new UnreachableException();
+    }
+    
+    [DoesNotReturn]
+    public static void Fatal(string message)
+    {
+        Environment.FailFast(message);
         throw new UnreachableException();
     }
 }

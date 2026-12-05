@@ -8,6 +8,7 @@ internal sealed class OrderPool(int capacity = 1000)
     private readonly RestingOrder[] _orders = new RestingOrder[capacity];
     private int _count;
     private FreeList _freeList = new(capacity);
+    private ulong[] _bitmask = new ulong[(capacity + 63) / 64];
     
     public ref RestingOrder Get(int slot) => ref _orders[slot];
 
@@ -18,12 +19,21 @@ internal sealed class OrderPool(int capacity = 1000)
         if (_count != _capacity)
         {
             _orders[_count] = order;
+            
+            var shift = _count / 64;
+            var bit = _count % 64;
+            _bitmask[shift] |= 1UL << bit;
+
             return _count++;
         }
 
         var index = _freeList.Remove();
         if (index != -1)
         {
+            var shift = index / 64;
+            var bit = index % 64;
+            _bitmask[shift] |= 1UL << bit;
+            
             _orders[index] = order;
             return index;
         }
@@ -34,9 +44,18 @@ internal sealed class OrderPool(int capacity = 1000)
     public int Return(ref int index)
     {
         if (index < 0 || index >= _count) return -1;
+        
+        var shift = index / 64;
+        var bit = index % 64;
+        var bytes = _bitmask[shift];
+        var exists = 0 == (bytes ^ (bytes | 1UL << bit));
+        
+        if (!exists) FailFast.Fatal("Double Free detected in OrderPool");
 
         _freeList.Add(index);
         index = -1;
+        
+        _bitmask[shift] &= ~(1UL << bit);
 
         return 0;
     }
