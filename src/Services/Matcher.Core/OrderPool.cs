@@ -60,6 +60,13 @@ internal sealed class OrderPool(int capacity = 1000)
         return 0;
     }
 
+    public bool IsInUse(int slot)
+    {
+        var shift = slot / 64;
+        var bit = slot % 64;
+        return slot >= 0 && slot < _count && (_bitmask[shift] ^ (_bitmask[shift] | 1UL << bit)) == 0;
+    }
+
     private struct FreeList(int capacity)
     {
         public int Offset = 0;
