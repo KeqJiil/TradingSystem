@@ -135,7 +135,7 @@ public sealed class MatchingEngine
             return Errors.None;
         }
 
-        var restingOrder = new RestingOrder(cmd.OrderId, cmd.UserId, cmd.Price, remaining, cmd.OrderSide, -1, -1);
+        var restingOrder = new RestingOrder(cmd.OrderId, cmd.UserId, cmd.Price, remaining, cmd.OrderSide, cmd.StockIndex);
         var result = book.Apply(in restingOrder, out _);
 
         return result;

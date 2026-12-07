@@ -11,7 +11,7 @@ public class OrderPoolTests
     public void Rent_EmptyPool_StoresOrderInReturnedSlot()
     {
         var orderPool = new OrderPool();
-        var order = new RestingOrder(Guid.NewGuid(), Guid.NewGuid(), 100, 10, OrderSide.Buy, -1, -1);
+        var order = new RestingOrder(Guid.NewGuid(), Guid.NewGuid(), 100, 10, OrderSide.Buy, 0);
 
         var idx = orderPool.Rent(order);
         
@@ -24,8 +24,8 @@ public class OrderPoolTests
     public void Rent_SeveralOrders_ReturnsDistinctSlots()
     {
         var orderPool = new OrderPool();
-        var order = new RestingOrder(Guid.NewGuid(), Guid.NewGuid(), 100, 10, OrderSide.Buy, -1, -1);
-        var order2 = new RestingOrder(Guid.NewGuid(), Guid.NewGuid(), 200, 20, OrderSide.Sell, -1, -1);
+        var order = new RestingOrder(Guid.NewGuid(), Guid.NewGuid(), 100, 10, OrderSide.Buy, 0);
+        var order2 = new RestingOrder(Guid.NewGuid(), Guid.NewGuid(), 200, 20, OrderSide.Sell, 0);
 
         var idx1 = orderPool.Rent(order);
         var idx2 = orderPool.Rent(order2);
@@ -40,11 +40,11 @@ public class OrderPoolTests
         var orderPool = new OrderPool(capacity);
         for (int i = 0; i < capacity; i++)
         {
-            var order = new RestingOrder(Guid.NewGuid(), Guid.NewGuid(), 100, 10, OrderSide.Buy, -1, -1);
+            var order = new RestingOrder(Guid.NewGuid(), Guid.NewGuid(), 100, 10, OrderSide.Buy, 0);
             orderPool.Rent(order);
         }
 
-        var extraOrder = new RestingOrder(Guid.NewGuid(), Guid.NewGuid(), 200, 20, OrderSide.Sell, -1, -1);
+        var extraOrder = new RestingOrder(Guid.NewGuid(), Guid.NewGuid(), 200, 20, OrderSide.Sell, 0);
         var idx = orderPool.Rent(extraOrder);
 
         Assert.Equal(-1, idx);
@@ -57,14 +57,14 @@ public class OrderPoolTests
         var orderPool = new OrderPool(capacity);
         for (int i = 0; i < capacity; i++)
         {
-            var order = new RestingOrder(Guid.NewGuid(), Guid.NewGuid(), 100, 10, OrderSide.Buy, -1, -1);
+            var order = new RestingOrder(Guid.NewGuid(), Guid.NewGuid(), 100, 10, OrderSide.Buy, 0);
             orderPool.Rent(order);
         }
 
         int idxToReturn = 5;
         orderPool.Return(ref idxToReturn);
 
-        var newOrder = new RestingOrder(Guid.NewGuid(), Guid.NewGuid(), 200, 20, OrderSide.Sell, -1, -1);
+        var newOrder = new RestingOrder(Guid.NewGuid(), Guid.NewGuid(), 200, 20, OrderSide.Sell, 0);
         var idx = orderPool.Rent(newOrder);
 
         Assert.Equal(5, idx);
@@ -74,8 +74,8 @@ public class OrderPoolTests
     public void Rent_AfterReturn_DoesNotAffectOtherOrders()
     {
         var orderPool = new OrderPool();
-        var order1 = new RestingOrder(Guid.NewGuid(), Guid.NewGuid(), 100, 10, OrderSide.Buy, -1, -1);
-        var order2 = new RestingOrder(Guid.NewGuid(), Guid.NewGuid(), 200, 20, OrderSide.Sell, -1, -1);
+        var order1 = new RestingOrder(Guid.NewGuid(), Guid.NewGuid(), 100, 10, OrderSide.Buy, 0);
+        var order2 = new RestingOrder(Guid.NewGuid(), Guid.NewGuid(), 200, 20, OrderSide.Sell, 0);
 
         var idx1 = orderPool.Rent(order1);
         var idx2 = orderPool.Rent(order2);
@@ -91,7 +91,7 @@ public class OrderPoolTests
     public void Return_InvalidSlot_ReturnsError()
     {
         var orderPool = new OrderPool();
-        var order = new RestingOrder(Guid.NewGuid(), Guid.NewGuid(), 100, 10, OrderSide.Buy, -1, -1);
+        var order = new RestingOrder(Guid.NewGuid(), Guid.NewGuid(), 100, 10, OrderSide.Buy, 0);
 
         var idx = orderPool.Rent(order);
         int invalidIdx = idx + 1;

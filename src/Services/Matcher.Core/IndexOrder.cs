@@ -12,7 +12,7 @@ internal sealed class IndexOrder
 
     public int Get(Guid key)
     {
-        var index = (uint)key.GetHashCode() % _entries.Length;
+        var index = (uint)key.GetHashCode() % (uint)_entries.Length;
 
         var entry = _entries[index++];
 
@@ -24,7 +24,7 @@ internal sealed class IndexOrder
 
         while (true)
         {
-            index %= _entries.Length;
+            index %= (uint)_entries.Length;
             
             ref var e = ref _entries[index++];
             if (e.Slot == -1) return -1;
@@ -34,7 +34,7 @@ internal sealed class IndexOrder
 
     public int Set(Guid key, int slot)
     {
-        var index = (uint)key.GetHashCode() % _entries.Length;
+        var index = (uint)key.GetHashCode() % (uint)_entries.Length;
 
         var entry = _entries[index];
 
@@ -58,13 +58,13 @@ internal sealed class IndexOrder
                 return 0;
             }
             
-            index = (index + 1) % _entries.Length;
+            index = (index + 1) % (uint)_entries.Length;
         }
     }
 
     public int Remove(Guid key)
     {
-        var index = (uint)key.GetHashCode() % _entries.Length;
+        var index = (uint)key.GetHashCode() % (uint)_entries.Length;
 
         var entry = _entries[index];
         if (entry.Slot == -1)
@@ -76,19 +76,19 @@ internal sealed class IndexOrder
             return 0;
         }
 
-        for (var i = index + 1; i < _entries.Length; i++)
+        while (true)
         {
-            if (_entries[i].Slot == -1)
+            if (_entries[index].Slot == -1)
                 return -1;
 
-            if (_entries[i].Key == key)
+            if (_entries[index].Key == key)
             {
-                _entries[i] = new Entry();
+                _entries[index] = new Entry();
                 return 0;
             }
+            
+            index = (index + 1) % (uint)_entries.Length;
         }
-
-        return -1;
     }
 
     private struct Entry()

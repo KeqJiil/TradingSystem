@@ -368,6 +368,6 @@ public class OrderBookTests
     private static RestingOrder CreateOrder(Guid? oId = null, Guid? uId = null, long price = 100, int r = 10,
         OrderSide orderSide = OrderSide.Buy)
     {
-        return new RestingOrder(oId ?? Guid.NewGuid(), uId ?? Guid.NewGuid(), price, r, orderSide, -1, -1);
+        return new RestingOrder(oId ?? Guid.NewGuid(), uId ?? Guid.NewGuid(), price, r, orderSide, 0);
     }
 }
