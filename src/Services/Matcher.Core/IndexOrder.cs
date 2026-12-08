@@ -1,18 +1,25 @@
+using System.Numerics;
+
 namespace Matcher.Core;
 
 internal sealed class IndexOrder
 {
     private readonly Entry[] _entries;
+    private int _count;
+    private readonly uint _mask;
+    private readonly int _maxCapacity;
 
-    public IndexOrder(int capacity = 20000)
+    public IndexOrder(int poolCapacity = 10000)
     {
-        _entries = new Entry[capacity];
+        _maxCapacity = poolCapacity;
+        _entries = new Entry[BitOperations.RoundUpToPowerOf2((uint)poolCapacity * 2)];
+        _mask = (uint)(_entries.Length - 1);
         Array.Fill(_entries, new Entry());
     }
 
     public int Get(Guid key)
     {
-        var index = (uint)key.GetHashCode() % (uint)_entries.Length;
+        var index = (uint)key.GetHashCode() & _mask;
 
         var entry = _entries[index++];
 
@@ -24,8 +31,8 @@ internal sealed class IndexOrder
 
         while (true)
         {
-            index %= (uint)_entries.Length;
-            
+            index &= _mask;
+
             ref var e = ref _entries[index++];
             if (e.Slot == -1) return -1;
             if (e.Key == key) return e.Slot;
@@ -34,7 +41,9 @@ internal sealed class IndexOrder
 
     public int Set(Guid key, int slot)
     {
-        var index = (uint)key.GetHashCode() % (uint)_entries.Length;
+        if (_count >= _maxCapacity) FailFast.Fatal("IndexOrder is full");
+
+        var index = (uint)key.GetHashCode() & _mask;
 
         var entry = _entries[index];
 
@@ -43,6 +52,7 @@ internal sealed class IndexOrder
         if (entry.Slot == -1)
         {
             _entries[index] = new Entry { Key = key, Slot = slot };
+            _count++;
             return 0;
         }
 
@@ -55,16 +65,17 @@ internal sealed class IndexOrder
             if (nextEntry.Slot == -1)
             {
                 _entries[index] = new Entry { Key = key, Slot = slot };
+                _count++;
                 return 0;
             }
-            
-            index = (index + 1) % (uint)_entries.Length;
+
+            index = (index + 1) & _mask;
         }
     }
 
     public int Remove(Guid key)
     {
-        var index = (uint)key.GetHashCode() % (uint)_entries.Length;
+        var index = (uint)key.GetHashCode() & _mask;
 
         var entry = _entries[index];
         if (entry.Slot == -1)
@@ -73,6 +84,7 @@ internal sealed class IndexOrder
         if (entry.Key == key)
         {
             _entries[index] = new Entry();
+            _count--;
             return 0;
         }
 
@@ -84,10 +96,11 @@ internal sealed class IndexOrder
             if (_entries[index].Key == key)
             {
                 _entries[index] = new Entry();
+                _count--;
                 return 0;
             }
-            
-            index = (index + 1) % (uint)_entries.Length;
+
+            index = (index + 1) & _mask;
         }
     }
 
