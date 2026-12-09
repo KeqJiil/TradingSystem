@@ -4,11 +4,11 @@ namespace Matcher.Core;
 
 internal sealed class OrderPool(int poolCapacity = 1000)
 {
-    private int _capacity = poolCapacity;
+    private readonly int _capacity = poolCapacity;
     private readonly RestingOrder[] _orders = new RestingOrder[poolCapacity];
     private int _count;
     private FreeList _freeList = new(poolCapacity);
-    private ulong[] _bitmask = new ulong[(poolCapacity + 63) / 64];
+    private readonly ulong[] _bitmask = new ulong[(poolCapacity + 63) / 64];
 
     public ref RestingOrder Get(int slot)
     {
