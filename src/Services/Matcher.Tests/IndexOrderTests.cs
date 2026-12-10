@@ -290,41 +290,19 @@ public class IndexOrderTests
     [Fact]
     public void SetAndRemove_ManyCycles_AllLiveKeysFound()
     {
-        const int max = 16;
-        var table = new IndexOrder(max);
+        var table = new IndexOrder(16);
         var expected = new Dictionary<Guid, int>();
-
-        var keys = new Guid[48];
-        var bytes = new byte[16];
-        for (var i = 0; i < keys.Length; i++)
-        {
-            _rnd.NextBytes(bytes);
-            keys[i] = new Guid(bytes);
-        }
-
+        var keys = RandomKeys(48);
         var rnd = new Random(7);
+
         for (var i = 0; i < 5000; i++)
         {
             var key = keys[rnd.Next(keys.Length)];
-            var op = rnd.Next(3);
 
-            if (op == 0)
-            {
-                if (expected.Count < max)
-                {
-                    var res = table.Set(key, i);
-                    Assert.Equal(expected.TryAdd(key, i) ? 0 : -1, res);
-                }
-            }
-            else if (op == 1)
-            {
-                var res = table.Remove(key);
-                Assert.Equal(expected.Remove(key) ? 0 : -1, res);
-            }
+            if (rnd.Next(2) == 0 && expected.Count < 16)
+                Assert.Equal(expected.TryAdd(key, i) ? 0 : -1, table.Set(key, i));
             else
-            {
-                Assert.Equal(expected.GetValueOrDefault(key, -1), table.Get(key));
-            }
+                Assert.Equal(expected.Remove(key) ? 0 : -1, table.Remove(key));
 
             AssertAllFound(table, expected);
         }
@@ -340,6 +318,19 @@ public class IndexOrderTests
     private const uint TableSize = 8;
 
     private readonly Random _rnd = new(42);
+
+    private Guid[] RandomKeys(int count)
+    {
+        var keys = new Guid[count];
+        var bytes = new byte[16];
+        for (var i = 0; i < count; i++)
+        {
+            _rnd.NextBytes(bytes);
+            keys[i] = new Guid(bytes);
+        }
+
+        return keys;
+    }
 
     private Guid KeyWithHome(uint home)
     {

@@ -135,11 +135,11 @@ internal sealed class IndexOrder
         
         while (true)
         {
-            if (write >= _entries.Length) write &= _mask;
             if (@for >= _entries.Length) @for &= _mask;
             
             if (_entries[@for].Slot == -1) break;
-            if (((uint)_entries[@for].Key.GetHashCode() & _mask) == @for || !InsideRange((uint)_entries[@for].Key.GetHashCode() & _mask, @for, write))
+            var hashcode = _entries[@for].Key.GetHashCode();
+            if (!InsideRange((uint)hashcode & _mask, @for, write))
             {
                 @for++;
                 continue;
