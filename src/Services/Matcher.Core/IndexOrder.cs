@@ -83,7 +83,7 @@ internal sealed class IndexOrder
 
         if (entry.Key == key)
         {
-            _entries[index] = new Entry();
+            MoveTail(index);
             _count--;
             return 0;
         }
@@ -95,13 +95,43 @@ internal sealed class IndexOrder
 
             if (_entries[index].Key == key)
             {
-                _entries[index] = new Entry();
+                MoveTail(index);
                 _count--;
                 return 0;
             }
 
             index = (index + 1) & _mask;
         }
+    }
+
+    private void MoveTail(uint @for)
+    {
+        var write = @for++;
+        
+        while (true)
+        {
+            if (write >= _entries.Length) write &= _mask;
+            if (@for >= _entries.Length) @for &= _mask;
+            
+            if (_entries[@for].Slot == -1) break;
+            if (((uint)_entries[@for].Key.GetHashCode() & _mask) == @for || !InsideRange((uint)_entries[@for].Key.GetHashCode() & _mask, @for, write))
+            {
+                @for++;
+                continue;
+            }
+
+            _entries[write] = _entries[@for];
+            write = @for;
+            @for++;
+        }
+
+        _entries[write] = new Entry();
+    }
+
+    private bool InsideRange(uint home, uint current, uint write)
+    {
+        if (home <= current) return write >= home && write < current; 
+        return write >= home || write < current;
     }
 
     private struct Entry()

@@ -283,6 +283,192 @@ public class BookSideTests
         Assert.Equal(Errors.InvalidOperation, result);
     }
 
+    [Fact]
+    public void RemoveLevel_Middle_KeepsOrder()
+    {
+        var bookSide = CreateSide(false, 100, 101, 102, 103, 104);
+
+        var result = bookSide.RemoveLevel(2);
+
+        Assert.Equal(Errors.None, result);
+        Assert.Equal(4, bookSide.Count);
+        Assert.Equal(new long[] { 104, 103, 101, 100 }, DrainPrices(bookSide));
+    }
+
+    [Fact]
+    public void RemoveLevel_Bottom_KeepsOrder()
+    {
+        var bookSide = CreateSide(false, 100, 101, 102, 103, 104);
+
+        var result = bookSide.RemoveLevel(0);
+
+        Assert.Equal(Errors.None, result);
+        Assert.Equal(4, bookSide.Count);
+        Assert.Equal(new long[] { 104, 103, 102, 101 }, DrainPrices(bookSide));
+    }
+
+    [Fact]
+    public void RemoveLevel_Top_NextBecomesBest()
+    {
+        var bookSide = CreateSide(false, 100, 101, 102, 103, 104);
+
+        var result = bookSide.RemoveLevel(bookSide.Count - 1);
+
+        Assert.Equal(Errors.None, result);
+        Assert.Equal(4, bookSide.Count);
+        Assert.Equal(103, bookSide.Peek().Price);
+        Assert.Equal(new long[] { 103, 102, 101, 100 }, DrainPrices(bookSide));
+    }
+
+    [Fact]
+    public void RemoveLevel_OnlyLevel_SideBecomesEmpty()
+    {
+        var bookSide = CreateSide(true, 100);
+
+        var result = bookSide.RemoveLevel(0);
+
+        Assert.Equal(Errors.None, result);
+        Assert.True(bookSide.IsEmpty);
+        Assert.Equal(0, bookSide.Count);
+    }
+
+    [Fact]
+    public void RemoveLevel_IndexOutOfRange_ReturnsInvalidOperation()
+    {
+        var bookSide = CreateSide(true, 100, 101, 102);
+
+        var negative = bookSide.RemoveLevel(-1);
+        var atCount = bookSide.RemoveLevel(bookSide.Count);
+
+        Assert.Equal(Errors.InvalidOperation, negative);
+        Assert.Equal(Errors.InvalidOperation, atCount);
+        Assert.Equal(3, bookSide.Count);
+        Assert.Equal(new long[] { 100, 101, 102 }, DrainPrices(bookSide));
+    }
+
+    [Fact]
+    public void FindLevel_AsksExistingPrice_ReturnsIndex()
+    {
+        var bookSide = CreateSide(true, 100, 101, 102, 103, 104);
+
+        var result = bookSide.FindLevel(102, out var index);
+
+        Assert.Equal(Errors.None, result);
+        Assert.Equal(2, index);
+        Assert.Equal(102, bookSide[index].Price);
+    }
+
+    [Fact]
+    public void FindLevel_BidsExistingPrice_ReturnsIndex()
+    {
+        var bookSide = CreateSide(false, 100, 101, 102, 103, 104);
+
+        var result = bookSide.FindLevel(103, out var index);
+
+        Assert.Equal(Errors.None, result);
+        Assert.Equal(3, index);
+        Assert.Equal(103, bookSide[index].Price);
+    }
+
+    [Fact]
+    public void FindLevel_TopLevel_ReturnsTopIndex()
+    {
+        var bookSide = CreateSide(true, 100, 101, 102, 103, 104);
+
+        var result = bookSide.FindLevel(100, out var index);
+
+        Assert.Equal(Errors.None, result);
+        Assert.Equal(bookSide.Count - 1, index);
+        Assert.Equal(100, bookSide[index].Price);
+    }
+
+    [Fact]
+    public void FindLevel_BottomLevel_ReturnsZero()
+    {
+        var bookSide = CreateSide(true, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109);
+
+        var result = bookSide.FindLevel(109, out var index);
+
+        Assert.Equal(Errors.None, result);
+        Assert.Equal(0, index);
+        Assert.Equal(109, bookSide[index].Price);
+    }
+
+    [Fact]
+    public void FindLevel_OnlyLevel_ReturnsZero()
+    {
+        var bookSide = CreateSide(false, 100);
+
+        var result = bookSide.FindLevel(100, out var index);
+
+        Assert.Equal(Errors.None, result);
+        Assert.Equal(0, index);
+    }
+
+    [Fact]
+    public void FindLevel_PriceBetweenLevels_ReturnsNotFound()
+    {
+        var bookSide = CreateSide(true, 100, 110, 120, 130, 140);
+
+        var result = bookSide.FindLevel(115, out var index);
+
+        Assert.Equal(Errors.NotFound, result);
+        Assert.Equal(-1, index);
+    }
+
+    [Fact]
+    public void FindLevel_PriceBeyondBest_ReturnsNotFound()
+    {
+        var asks = CreateSide(true, 100, 101, 102, 103, 104);
+        var bids = CreateSide(false, 100, 101, 102, 103, 104);
+
+        var asksResult = asks.FindLevel(99, out var asksIndex);
+        var bidsResult = bids.FindLevel(105, out var bidsIndex);
+
+        Assert.Equal(Errors.NotFound, asksResult);
+        Assert.Equal(-1, asksIndex);
+        Assert.Equal(Errors.NotFound, bidsResult);
+        Assert.Equal(-1, bidsIndex);
+    }
+
+    [Fact]
+    public void FindLevel_PriceBeyondWorst_ReturnsNotFound()
+    {
+        var asks = CreateSide(true, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109);
+        var bids = CreateSide(false, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109);
+
+        var asksResult = asks.FindLevel(110, out var asksIndex);
+        var bidsResult = bids.FindLevel(99, out var bidsIndex);
+
+        Assert.Equal(Errors.NotFound, asksResult);
+        Assert.Equal(-1, asksIndex);
+        Assert.Equal(Errors.NotFound, bidsResult);
+        Assert.Equal(-1, bidsIndex);
+    }
+
+    [Fact]
+    public void FindLevel_EmptySide_ReturnsNotFound()
+    {
+        var bookSide = new BookSide(true);
+
+        var result = bookSide.FindLevel(100, out var index);
+
+        Assert.Equal(Errors.NotFound, result);
+        Assert.Equal(-1, index);
+    }
+
+    private static BookSide CreateSide(bool asks, params long[] prices)
+    {
+        var bookSide = new BookSide(asks);
+        foreach (var price in prices)
+        {
+            var priceLevel = new PriceLevel(price, 10, -1, -1);
+            bookSide.AddLevel(in priceLevel, out _);
+        }
+
+        return bookSide;
+    }
+
     private static long[] DrainPrices(BookSide bookSide)
     {
         var prices = new List<long>();
