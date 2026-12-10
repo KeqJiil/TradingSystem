@@ -104,6 +104,31 @@ internal sealed class IndexOrder
         }
     }
 
+    public int CellOf(Guid key)
+    {
+        var index = (uint)key.GetHashCode() & _mask;
+
+        var entry = _entries[index];
+
+        if (entry.Slot == -1)
+            return -1;
+
+        if (entry.Key == key)
+            return (int)index;
+
+        index++;
+
+        while (true)
+        {
+            index &= _mask;
+
+            ref var e = ref _entries[index];
+            if (e.Slot == -1) return -1;
+            if (e.Key == key) return (int)index;
+            index++;
+        }
+    }
+
     private void MoveTail(uint @for)
     {
         var write = @for++;
