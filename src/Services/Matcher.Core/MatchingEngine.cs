@@ -115,7 +115,8 @@ public sealed class MatchingEngine
         while (remaining > 0)
         {
             var executed = book
-                .Fill(cmd.OrderSide, limit, remaining, out var counterOrderId, out var price);
+                .Fill(cmd.OrderSide, limit, remaining, out var counterOrderId, out var price, out var oldIdx);
+            if (oldIdx != -1) _pool.Return(ref oldIdx);
             if (executed == 0) break;
             remaining -= executed;
             Emit(MatcherEvent.Filled(cmd.OrderId, counterOrderId, price, executed, tradeIndex++));

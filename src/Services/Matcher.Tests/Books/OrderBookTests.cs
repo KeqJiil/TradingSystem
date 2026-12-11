@@ -203,13 +203,14 @@ public class OrderBookTests
 
         var slotA = Rest(pool, book, a);
 
-        var filled = book.Fill(OrderSide.Buy, 100, 4, out var id, out var price);
+        var filled = book.Fill(OrderSide.Buy, 100, 4, out var id, out var price, out var filledMakerSlot);
 
         Assert.Equal(4, filled);
         Assert.Equal(a.OrderId, id);
         Assert.Equal(100, price);
         Assert.Equal(new PriceLevel(100, 6, slotA, slotA), book.Asks[0]);
         Assert.Equal(6, pool.Get(slotA).Remaining);
+        Assert.Equal(-1, filledMakerSlot);
     }
 
     [Fact]
@@ -224,7 +225,7 @@ public class OrderBookTests
         Rest(pool, book, a);
         var slotB = Rest(pool, book, b);
 
-        var filled = book.Fill(OrderSide.Buy, 100, 10, out var id, out _);
+        var filled = book.Fill(OrderSide.Buy, 100, 10, out var id, out _, out _);
 
         Assert.Equal(10, filled);
         Assert.Equal(a.OrderId, id);
@@ -241,32 +242,26 @@ public class OrderBookTests
 
         Rest(pool, book, a);
 
-        var filled = book.Fill(OrderSide.Buy, 100, 10, out _, out _);
+        var filled = book.Fill(OrderSide.Buy, 100, 10, out _, out _, out _);
 
         Assert.Equal(10, filled);
         Assert.True(book.Asks.IsEmpty);
     }
 
     [Fact]
-    public void Fill_HeadFullyFilled_ReturnsSlotToPool()
+    public void Fill_HeadFullyFilled_ReportsMakerSlotAndKeepsItRented()
     {
         var a = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Sell);
-        var b = CreateOrder(price: 100, r: 5, orderSide: OrderSide.Sell);
-        var c = CreateOrder(price: 100, r: 7, orderSide: OrderSide.Sell);
 
         var pool = new OrderPool(1);
         var book = new OrderBook(pool, 1);
 
         var slotA = Rest(pool, book, a);
-        var slotB = pool.Rent(in b);
 
-        Assert.Equal(-1, slotB);
+        book.Fill(OrderSide.Buy, 100, 10, out _, out _, out var filledMakerSlot);
 
-        book.Fill(OrderSide.Buy, 100, 10, out _, out _);
-
-        var slotC = Rest(pool, book, c);
-
-        Assert.Equal(slotA, slotC);
+        Assert.Equal(slotA, filledMakerSlot);
+        Assert.True(pool.IsInUse(slotA));
     }
 
     [Fact]
@@ -279,7 +274,7 @@ public class OrderBookTests
         var book = new OrderBook(pool, 1);
 
         Rest(pool, book, a);
-        book.Fill(OrderSide.Buy, 100, 10, out _, out _);
+        book.Fill(OrderSide.Buy, 100, 10, out _, out _, out _);
         var slotB = Rest(pool, book, b);
 
         Assert.Equal(new PriceLevel(100, 7, slotB, slotB), book.Asks[0]);
@@ -293,7 +288,7 @@ public class OrderBookTests
         var pool = new OrderPool();
         var book = new OrderBook(pool, 1);
 
-        var a = book.Fill(OrderSide.Buy, 100, 10, out var guid, out var price);
+        var a = book.Fill(OrderSide.Buy, 100, 10, out var guid, out var price, out _);
 
         Assert.Equal(0, a);
         Assert.Equal(Guid.Empty, guid);
@@ -310,7 +305,7 @@ public class OrderBookTests
 
         var slotA = Rest(pool, book, a);
 
-        var filled = book.Fill(OrderSide.Buy, 100, 10, out var id, out var price);
+        var filled = book.Fill(OrderSide.Buy, 100, 10, out var id, out var price, out _);
 
         Assert.Equal(0, filled);
         Assert.Equal(Guid.Empty, id);
@@ -331,7 +326,7 @@ public class OrderBookTests
         Rest(pool, book, order);
         var slot2 = Rest(pool, book, order2);
 
-        var filled = book.Fill(OrderSide.Buy, 100, 10, out _, out _);
+        var filled = book.Fill(OrderSide.Buy, 100, 10, out _, out _, out _);
 
         Assert.Equal(10, filled);
         Assert.Equal(slot2, book.Asks[0].Head);

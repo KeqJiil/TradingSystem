@@ -7,10 +7,11 @@ internal sealed class OrderBook(OrderPool pool, int maxLevels)
     public BookSide Bids { get; } = new(false, maxLevels);
     public BookSide Asks { get; } = new(true, maxLevels);
 
-    public int Fill(OrderSide side, long limitPrice, int maxQuantity, out Guid counterOrderId, out long price)
+    public int Fill(OrderSide side, long limitPrice, int maxQuantity, out Guid counterOrderId, out long price, out int oldHeadIdx)
     {
         var bookSide = side == OrderSide.Buy ? Asks : Bids;
 
+        oldHeadIdx = -1;
         price = -1;
         counterOrderId = Guid.Empty;
 
@@ -31,11 +32,10 @@ internal sealed class OrderBook(OrderPool pool, int maxLevels)
 
         if (head.Remaining == 0)
         {
-            var oldHeadIdx = peeked.Head;
+            oldHeadIdx = peeked.Head;
             peeked.Head = head.Next;
             if (peeked.Head == -1) peeked.Tail = -1;
             if (peeked.Head != -1) pool.Get(peeked.Head).Prev = -1;
-            pool.Return(ref oldHeadIdx);
         }
 
         if (peeked.Head == -1) bookSide.PopLevel();
