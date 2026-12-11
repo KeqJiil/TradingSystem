@@ -136,7 +136,18 @@ public sealed class MatchingEngine
         }
 
         var restingOrder = new RestingOrder(cmd.OrderId, cmd.UserId, cmd.Price, remaining, cmd.OrderSide, cmd.StockIndex);
-        var result = book.Apply(in restingOrder, out _);
+
+        var idx = _pool.Rent(in restingOrder);
+        if (idx == -1)
+        {
+            return Errors.CapacityExceeded;
+        }
+        
+        var result = book.Link(idx);
+        if (result != Errors.None)
+        {
+            _pool.Return(ref idx);
+        }
 
         return result;
     }

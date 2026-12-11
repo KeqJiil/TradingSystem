@@ -206,6 +206,25 @@ public class MatchingEngineTests
     }
 
     [Fact]
+    public void Process_RemainderSideFull_FreesSlotForNextOrder()
+    {
+        var engine = CreateEngine(poolCapacity: 3, maxLevels: 2);
+        Seed(engine, OrderSide.Buy, 98, 5);
+        Seed(engine, OrderSide.Buy, 99, 5);
+        var ask = Seed(engine, OrderSide.Sell, 100, 5);
+        var taker = Limit(OrderSide.Buy, 100, 10);
+        Assert.Equal(
+            [MatcherEvent.Accepted(taker.OrderId), MatcherEvent.Filled(taker.OrderId, ask.OrderId, 100, 5, 0),
+             MatcherEvent.Canceled(taker.OrderId, Reason.CapacityExceeded)], Run(engine, taker));
+        var next = Limit(OrderSide.Sell, 101, 5);
+
+        var events = Run(engine, next);
+
+        Assert.Equal([MatcherEvent.Accepted(next.OrderId)], events);
+        Assert.Equal([(101L, 5, next.OrderId)], Asks(engine));
+    }
+
+    [Fact]
     public void Process_CalledTwice_SecondSpanContainsOnlySecondCommandEvents()
     {
         var engine = CreateEngine();

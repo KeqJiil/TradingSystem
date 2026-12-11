@@ -43,13 +43,9 @@ internal sealed class OrderBook(OrderPool pool, int maxLevels)
         return q;
     }
 
-    public Errors Apply(in RestingOrder order, out int slot)
+    public Errors Link(int slot)
     {
-        slot = -1;
-
-        var poolIdx = pool.Rent(order);
-        slot = poolIdx;
-        if (poolIdx == -1) return Errors.CapacityExceeded;
+        var order = pool.Get(slot);
 
         var side = order.Side == OrderSide.Buy ? Bids : Asks;
 
@@ -58,13 +54,11 @@ internal sealed class OrderBook(OrderPool pool, int maxLevels)
 
         if (result != Errors.None)
         {
-            pool.Return(ref poolIdx);
-            slot = poolIdx;
             return result;
         }
 
         ref var level = ref side[idx];
-        Enqueue(ref level, poolIdx);
+        Enqueue(ref level, slot);
 
         return Errors.None;
     }
