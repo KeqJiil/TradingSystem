@@ -403,7 +403,7 @@ public class MatchingEngineTests
     }
 
     [Fact]
-    public void Process_CancelExistingStock_RejectsNotFound()
+    public void Process_CancelUnknownId_RejectsNotFound()
     {
         var cmd = Cancel();
 
@@ -411,11 +411,91 @@ public class MatchingEngineTests
     }
 
     [Fact]
-    public void Process_CancelUnknownStock_RejectsUnknownInstrument()
+    public void Process_CancelRestingOrder_CanceledAndRemovedFromBook()
     {
-        var cmd = Cancel(stock: MaxInstruments);
+        var engine = CreateEngine();
+        var a = Seed(engine, OrderSide.Buy, 99, 5);
 
-        Assert.Equal([MatcherEvent.CancelRejected(cmd.OrderId, Reason.UnknownInstrument)], Run(CreateEngine(), cmd));
+        Assert.Equal([MatcherEvent.Canceled(a.OrderId, Reason.UserRequested)], Run(engine, Cancel(a.OrderId)));
+        Assert.Empty(Bids(engine));
+    }
+
+    [Fact]
+    public void Process_CancelPartiallyFilledOrder_CancelsRemainder()
+    {
+        var engine = CreateEngine();
+        var a = Seed(engine, OrderSide.Sell, 100, 10);
+        var taker = Limit(OrderSide.Buy, 100, 4);
+        Assert.Equal(
+            [MatcherEvent.Accepted(taker.OrderId), MatcherEvent.Filled(taker.OrderId, a.OrderId, 100, 4, 0)],
+            Run(engine, taker));
+
+        Assert.Equal([MatcherEvent.Canceled(a.OrderId, Reason.UserRequested)], Run(engine, Cancel(a.OrderId)));
+        Assert.Empty(Asks(engine));
+    }
+
+    [Fact]
+    public void Process_CancelFullyFilledOrder_RejectsNotFound()
+    {
+        var engine = CreateEngine();
+        var a = Seed(engine, OrderSide.Sell, 100, 5);
+        var taker = Limit(OrderSide.Buy, 100, 5);
+        Assert.Equal(
+            [MatcherEvent.Accepted(taker.OrderId), MatcherEvent.Filled(taker.OrderId, a.OrderId, 100, 5, 0)],
+            Run(engine, taker));
+
+        Assert.Equal([MatcherEvent.CancelRejected(a.OrderId, Reason.NotFound)], Run(engine, Cancel(a.OrderId)));
+    }
+
+    [Fact]
+    public void Process_CancelTwice_SecondRejectsNotFound()
+    {
+        var engine = CreateEngine();
+        var a = Seed(engine, OrderSide.Buy, 99, 5);
+        Assert.Equal([MatcherEvent.Canceled(a.OrderId, Reason.UserRequested)], Run(engine, Cancel(a.OrderId)));
+
+        Assert.Equal([MatcherEvent.CancelRejected(a.OrderId, Reason.NotFound)], Run(engine, Cancel(a.OrderId)));
+    }
+
+    [Fact]
+    public void Process_CancelThenPlaceSameId_Accepted()
+    {
+        var engine = CreateEngine();
+        var a = Seed(engine, OrderSide.Buy, 99, 5);
+        Assert.Equal([MatcherEvent.Canceled(a.OrderId, Reason.UserRequested)], Run(engine, Cancel(a.OrderId)));
+        var again = Limit(OrderSide.Buy, 98, 3, id: a.OrderId);
+
+        Assert.Equal([MatcherEvent.Accepted(a.OrderId)], Run(engine, again));
+        Assert.Equal([(98L, 3, a.OrderId)], Bids(engine));
+    }
+
+    [Fact]
+    public void Process_CancelFreesSlotForNextOrder()
+    {
+        var engine = CreateEngine(poolCapacity: 1);
+        var a = Seed(engine, OrderSide.Buy, 99, 5);
+        Assert.Equal([MatcherEvent.Canceled(a.OrderId, Reason.UserRequested)], Run(engine, Cancel(a.OrderId)));
+
+        var next = Seed(engine, OrderSide.Buy, 98, 5);
+
+        Assert.Equal([(98L, 5, next.OrderId)], Bids(engine));
+    }
+
+    [Fact]
+    public void Process_CancelMiddleOfQueue_TimePriorityKept()
+    {
+        var engine = CreateEngine();
+        var a = Seed(engine, OrderSide.Sell, 100, 5);
+        var b = Seed(engine, OrderSide.Sell, 100, 4);
+        var c = Seed(engine, OrderSide.Sell, 100, 6);
+        Assert.Equal([MatcherEvent.Canceled(b.OrderId, Reason.UserRequested)], Run(engine, Cancel(b.OrderId)));
+        var taker = Limit(OrderSide.Buy, 100, 11);
+
+        var events = Run(engine, taker);
+
+        Assert.Equal(
+            [MatcherEvent.Accepted(taker.OrderId), MatcherEvent.Filled(taker.OrderId, a.OrderId, 100, 5, 0),
+             MatcherEvent.Filled(taker.OrderId, c.OrderId, 100, 6, 1)], events);
     }
 
     private static MatchingEngine CreateEngine(int poolCapacity = 100, int maxLevels = 100) =>
@@ -435,9 +515,9 @@ public class MatchingEngineTests
             tif, IncomingEventKind.PlaceOrderRequest);
     }
 
-    private static IncomingEvent Cancel(int stock = 0)
+    private static IncomingEvent Cancel(Guid? id = null)
     {
-        return new IncomingEvent(Guid.NewGuid(), Guid.NewGuid(), 0, 0, stock, 0, OrderType.Limit, OrderSide.Buy,
+        return new IncomingEvent(id ?? Guid.NewGuid(), Guid.NewGuid(), 0, 0, 0, 0, OrderType.Limit, OrderSide.Buy,
             TimeInForce.Gtc, IncomingEventKind.CancelRequest);
     }
 

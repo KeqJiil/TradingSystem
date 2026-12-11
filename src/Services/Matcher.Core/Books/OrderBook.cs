@@ -63,6 +63,31 @@ internal sealed class OrderBook(OrderPool pool, int maxLevels)
         return Errors.None;
     }
 
+    public Errors Unlink(int slot)
+    {
+        ref readonly var order = ref pool.Get(slot);
+
+        var side = order.Side == OrderSide.Buy ? Bids : Asks;
+
+        var res = side.FindLevel(order.Price, out var idx);
+        if (res != Errors.None) FailFast.Fatal("Unreachable area due to causal dependencies!");
+        
+        ref var level = ref side[idx];
+        
+        var prev = order.Prev;
+        var next = order.Next;
+
+        if (prev != -1) pool.Get(prev).Next = next;
+        else level.Head = next;
+
+        if (next != -1) pool.Get(next).Prev = prev;
+        else level.Tail = prev;
+        
+        level.Quantity -= order.Remaining;
+        if (level.Head == -1) side.RemoveLevel(idx);
+        return Errors.None;
+    }
+
     public bool CanFill(OrderSide takerSide, long limitPrice, int quantity)
     {
         var bookSide = takerSide == OrderSide.Buy ? Asks : Bids;

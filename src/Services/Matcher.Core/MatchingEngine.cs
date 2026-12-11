@@ -46,13 +46,22 @@ public sealed class MatchingEngine
 
     private Errors CancelOrder(in IncomingEvent cmd)
     {
-        if ((uint)cmd.StockIndex >= (uint)_availableBookIndex)
+        var slot = _indexOrder.Get(cmd.OrderId);
+        if (slot == -1)
         {
-            Emit(MatcherEvent.CancelRejected(cmd.OrderId, Reason.UnknownInstrument));
+            Emit(MatcherEvent.CancelRejected(cmd.OrderId, Reason.NotFound));
             return Errors.None;
         }
 
-        Emit(MatcherEvent.CancelRejected(cmd.OrderId, Reason.NotFound));
+        ref readonly var order = ref _pool.Get(slot);
+        _books[order.StockIndex].Unlink(slot);
+        var removeRes = _indexOrder.Remove(cmd.OrderId);
+        if (removeRes == -1) FailFast.Fatal("Unreachable code");
+
+        _pool.Return(ref slot);
+        
+        Emit(MatcherEvent.Canceled(cmd.OrderId, Reason.UserRequested));
+        
         return Errors.None;
     }
 
