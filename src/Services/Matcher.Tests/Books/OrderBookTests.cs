@@ -465,6 +465,117 @@ public class OrderBookTests
         return (slotA, slotB, slotC);
     }
 
+    [Fact]
+    public void PeekBest_OppositeSideEmpty_ReturnsMinusOne()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+
+        Rest(pool, book, CreateOrder(price: 99, r: 5, orderSide: OrderSide.Buy));
+
+        Assert.Equal(-1, book.PeekBest(OrderSide.Buy, 100));
+    }
+
+    [Fact]
+    public void PeekBest_BuyTaker_ReturnsBestAskHeadNotBid()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+
+        Rest(pool, book, CreateOrder(price: 99, r: 5, orderSide: OrderSide.Buy));
+        var askSlot = Rest(pool, book, CreateOrder(price: 100, r: 5, orderSide: OrderSide.Sell));
+
+        Assert.Equal(askSlot, book.PeekBest(OrderSide.Buy, 100));
+    }
+
+    [Fact]
+    public void PeekBest_SellTaker_ReturnsBestBidHeadNotAsk()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+
+        var bidSlot = Rest(pool, book, CreateOrder(price: 99, r: 5, orderSide: OrderSide.Buy));
+        Rest(pool, book, CreateOrder(price: 100, r: 5, orderSide: OrderSide.Sell));
+
+        Assert.Equal(bidSlot, book.PeekBest(OrderSide.Sell, 99));
+    }
+
+    [Fact]
+    public void PeekBest_PriceDoesNotCross_ReturnsMinusOne()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+
+        Rest(pool, book, CreateOrder(price: 101, r: 5, orderSide: OrderSide.Sell));
+        Rest(pool, book, CreateOrder(price: 98, r: 5, orderSide: OrderSide.Buy));
+
+        Assert.Equal(-1, book.PeekBest(OrderSide.Buy, 100));
+        Assert.Equal(-1, book.PeekBest(OrderSide.Sell, 99));
+    }
+
+    [Fact]
+    public void PeekBest_PriceEqualsLimit_ReturnsHead()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+
+        var slot = Rest(pool, book, CreateOrder(price: 100, r: 5, orderSide: OrderSide.Sell));
+
+        Assert.Equal(slot, book.PeekBest(OrderSide.Buy, 100));
+    }
+
+    [Fact]
+    public void PeekBest_SeveralOrdersOnBestLevel_ReturnsOldest()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+
+        var slotA = Rest(pool, book, CreateOrder(price: 100, r: 5, orderSide: OrderSide.Sell));
+        Rest(pool, book, CreateOrder(price: 100, r: 4, orderSide: OrderSide.Sell));
+        Rest(pool, book, CreateOrder(price: 101, r: 3, orderSide: OrderSide.Sell));
+
+        Assert.Equal(slotA, book.PeekBest(OrderSide.Buy, 101));
+    }
+
+    [Fact]
+    public void PeekBest_MarketLimit_ReturnsHead()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+
+        var askSlot = Rest(pool, book, CreateOrder(price: 100, r: 5, orderSide: OrderSide.Sell));
+        var bidSlot = Rest(pool, book, CreateOrder(price: 99, r: 5, orderSide: OrderSide.Buy));
+
+        Assert.Equal(askSlot, book.PeekBest(OrderSide.Buy, long.MaxValue));
+        Assert.Equal(bidSlot, book.PeekBest(OrderSide.Sell, 0));
+    }
+
+    [Fact]
+    public void PeekBest_DoesNotChangeBook()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+
+        var slotA = Rest(pool, book, CreateOrder(price: 100, r: 5, orderSide: OrderSide.Sell));
+        Rest(pool, book, CreateOrder(price: 100, r: 4, orderSide: OrderSide.Sell));
+        Rest(pool, book, CreateOrder(price: 99, r: 3, orderSide: OrderSide.Buy));
+
+        var asksBefore = book.Asks[0];
+        var bidsBefore = book.Bids[0];
+        var asksCount = book.Asks.Count;
+        var bidsCount = book.Bids.Count;
+
+        var first = book.PeekBest(OrderSide.Buy, 100);
+        var second = book.PeekBest(OrderSide.Buy, 100);
+
+        Assert.Equal(slotA, first);
+        Assert.Equal(slotA, second);
+        Assert.Equal(asksBefore, book.Asks[0]);
+        Assert.Equal(bidsBefore, book.Bids[0]);
+        Assert.Equal(asksCount, book.Asks.Count);
+        Assert.Equal(bidsCount, book.Bids.Count);
+    }
+
     private static int Rest(OrderPool pool, OrderBook book, RestingOrder order)
     {
         var slot = pool.Rent(in order);

@@ -104,6 +104,17 @@ internal sealed class OrderBook(OrderPool pool, int maxLevels)
         return false;
     }
 
+    public int PeekBest(OrderSide takerSide, long limit)
+    {
+        var side = takerSide == OrderSide.Buy ? Asks : Bids;
+        if (side.IsEmpty) return -1;
+
+        ref readonly var peeked = ref side.Peek();
+        if (ComparePrice(limit, peeked.Price, takerSide == OrderSide.Buy)) return -1;
+
+        return peeked.Head;
+    }
+
     private void Enqueue(ref PriceLevel level, int slot)
     {
         ref var order = ref pool.Get(slot);
