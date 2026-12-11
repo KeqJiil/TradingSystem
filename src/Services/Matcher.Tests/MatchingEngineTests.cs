@@ -225,6 +225,84 @@ public class MatchingEngineTests
     }
 
     [Fact]
+    public void Process_DuplicateOfRestingOrder_RejectsDuplicateOrderId()
+    {
+        var engine = CreateEngine();
+        var a = Seed(engine, OrderSide.Buy, 99, 5);
+        var duplicate = Limit(OrderSide.Buy, 98, 3, id: a.OrderId);
+
+        Assert.Equal([MatcherEvent.Rejected(a.OrderId, Reason.DuplicateOrderId)], Run(engine, duplicate));
+        Assert.Equal([(99L, 5, a.OrderId)], Bids(engine));
+    }
+
+    [Fact]
+    public void Process_DuplicateThatWouldCross_RejectsWithoutTrades()
+    {
+        var engine = CreateEngine();
+        var maker = Seed(engine, OrderSide.Sell, 100, 5);
+        var a = Seed(engine, OrderSide.Buy, 99, 5);
+        var duplicate = Limit(OrderSide.Buy, 100, 5, id: a.OrderId);
+
+        Assert.Equal([MatcherEvent.Rejected(a.OrderId, Reason.DuplicateOrderId)], Run(engine, duplicate));
+        Assert.Equal([(100L, 5, maker.OrderId)], Asks(engine));
+        Assert.Equal([(99L, 5, a.OrderId)], Bids(engine));
+    }
+
+    [Fact]
+    public void Process_DuplicateOfPartiallyFilledMaker_RejectsDuplicateOrderId()
+    {
+        var engine = CreateEngine();
+        var a = Seed(engine, OrderSide.Sell, 100, 10);
+        var taker = Limit(OrderSide.Buy, 100, 4);
+        Assert.Equal(
+            [MatcherEvent.Accepted(taker.OrderId), MatcherEvent.Filled(taker.OrderId, a.OrderId, 100, 4, 0)],
+            Run(engine, taker));
+        var duplicate = Limit(OrderSide.Sell, 101, 1, id: a.OrderId);
+
+        Assert.Equal([MatcherEvent.Rejected(a.OrderId, Reason.DuplicateOrderId)], Run(engine, duplicate));
+        Assert.Equal([(100L, 6, a.OrderId)], Asks(engine));
+    }
+
+    [Fact]
+    public void Process_DuplicateWithInvalidPrice_RejectsDuplicateOrderId()
+    {
+        var engine = CreateEngine();
+        var a = Seed(engine, OrderSide.Buy, 99, 5);
+        var duplicate = Limit(OrderSide.Buy, 0, 5, id: a.OrderId);
+
+        Assert.Equal([MatcherEvent.Rejected(a.OrderId, Reason.DuplicateOrderId)], Run(engine, duplicate));
+    }
+
+    [Fact]
+    public void Process_IdOfFullyFilledMaker_AcceptedAgain()
+    {
+        var engine = CreateEngine();
+        var a = Seed(engine, OrderSide.Sell, 100, 5);
+        var taker = Limit(OrderSide.Buy, 100, 5);
+        Assert.Equal(
+            [MatcherEvent.Accepted(taker.OrderId), MatcherEvent.Filled(taker.OrderId, a.OrderId, 100, 5, 0)],
+            Run(engine, taker));
+        var again = Limit(OrderSide.Buy, 99, 5, id: a.OrderId);
+
+        Assert.Equal([MatcherEvent.Accepted(a.OrderId)], Run(engine, again));
+        Assert.Equal([(99L, 5, a.OrderId)], Bids(engine));
+    }
+
+    [Fact]
+    public void Process_IdOfRemainderThatDidNotRest_AcceptedAgain()
+    {
+        var engine = CreateEngine();
+        var ioc = Limit(OrderSide.Buy, 100, 5, TimeInForce.Ioc);
+        Assert.Equal(
+            [MatcherEvent.Accepted(ioc.OrderId), MatcherEvent.Canceled(ioc.OrderId, Reason.IocRemainder)],
+            Run(engine, ioc));
+        var again = Limit(OrderSide.Buy, 99, 5, id: ioc.OrderId);
+
+        Assert.Equal([MatcherEvent.Accepted(ioc.OrderId)], Run(engine, again));
+        Assert.Equal([(99L, 5, ioc.OrderId)], Bids(engine));
+    }
+
+    [Fact]
     public void Process_CalledTwice_SecondSpanContainsOnlySecondCommandEvents()
     {
         var engine = CreateEngine();
@@ -344,9 +422,9 @@ public class MatchingEngineTests
         new MatchingEngine(poolCapacity: poolCapacity, maxLevels: maxLevels, maxInstruments: MaxInstruments);
 
     private static IncomingEvent Limit(OrderSide side, long price, int quantity,
-        TimeInForce tif = TimeInForce.Gtc, int stock = 0)
+        TimeInForce tif = TimeInForce.Gtc, int stock = 0, Guid? id = null)
     {
-        return new IncomingEvent(Guid.NewGuid(), Guid.NewGuid(), 0, price, stock, quantity, OrderType.Limit, side,
+        return new IncomingEvent(id ?? Guid.NewGuid(), Guid.NewGuid(), 0, price, stock, quantity, OrderType.Limit, side,
             tif, IncomingEventKind.PlaceOrderRequest);
     }
 

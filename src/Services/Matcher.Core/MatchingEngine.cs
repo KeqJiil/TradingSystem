@@ -14,6 +14,7 @@ public sealed class MatchingEngine
     private readonly OrderPool _pool;
     private readonly OrderBook[] _books;
     private int _availableBookIndex;
+    private readonly IndexOrder _indexOrder;
 
     public MatchingEngine(int poolCapacity = 10000, int maxLevels = 10000, int maxInstruments = 100,
         int[]? maxLevelsByStock = null)
@@ -23,6 +24,7 @@ public sealed class MatchingEngine
         _books = new OrderBook[maxInstruments +
                                10]; // if new stock is added during runtime we will have extra space for it
         _availableBookIndex = maxInstruments;
+        _indexOrder = new IndexOrder(poolCapacity);
         for (var i = 0; i < maxInstruments; i++)
             _books[i] = new OrderBook(_pool, maxLevelsByStock is not null ? maxLevelsByStock[i] : maxLevels);
     }
@@ -35,7 +37,8 @@ public sealed class MatchingEngine
         {
             IncomingEventKind.PlaceOrderRequest => PlaceOrder(cmd),
             IncomingEventKind.CancelRequest => CancelOrder(cmd),
-            _ => FailFast.Fatal<Errors>($"Unknown IncomingEventKind: {(int)cmd.IncomingEventKind} ({cmd.IncomingEventKind}), cmd={cmd.OrderId}")
+            _ => FailFast.Fatal<Errors>(
+                $"Unknown IncomingEventKind: {(int)cmd.IncomingEventKind} ({cmd.IncomingEventKind}), cmd={cmd.OrderId}")
         };
 
         return _events.AsSpan(0, _count);
@@ -55,6 +58,12 @@ public sealed class MatchingEngine
 
     private Errors PlaceOrder(in IncomingEvent cmd)
     {
+        if (_indexOrder.Get(cmd.OrderId) != -1)
+        {
+            Emit(MatcherEvent.Rejected(cmd.OrderId, Reason.DuplicateOrderId));
+            return Errors.None;
+        }
+
         if ((uint)cmd.StockIndex >= (uint)_availableBookIndex)
         {
             Emit(MatcherEvent.Rejected(cmd.OrderId, Reason.UnknownInstrument));
@@ -80,9 +89,9 @@ public sealed class MatchingEngine
         }
 
         var book = _books[cmd.StockIndex];
-        
+
         var limit = cmd.OrderType == OrderType.Limit ? cmd.Price : cmd.OrderSide == OrderSide.Buy ? long.MaxValue : 0;
-        
+
         if (cmd.TimeInForce == TimeInForce.Fok && !book.CanFill(cmd.OrderSide, limit, cmd.Quantity))
         {
             Emit(MatcherEvent.Rejected(cmd.OrderId, Reason.FokNotFilled));
@@ -90,7 +99,7 @@ public sealed class MatchingEngine
         }
 
         Emit(MatcherEvent.Accepted(cmd.OrderId));
-        
+
         var result = ExecuteTrade(cmd, book);
 
         if (result == Errors.CapacityExceeded && _count == 1)
@@ -116,7 +125,13 @@ public sealed class MatchingEngine
         {
             var executed = book
                 .Fill(cmd.OrderSide, limit, remaining, out var counterOrderId, out var price, out var oldIdx);
-            if (oldIdx != -1) _pool.Return(ref oldIdx);
+            if (oldIdx != -1)
+            {
+                var removeRes = _indexOrder.Remove(counterOrderId);
+                if (removeRes == -1) FailFast.Fatal("Existing order can't be found in indexOrder!");
+                _pool.Return(ref oldIdx);
+            }
+
             if (executed == 0) break;
             remaining -= executed;
             Emit(MatcherEvent.Filled(cmd.OrderId, counterOrderId, price, executed, tradeIndex++));
@@ -136,19 +151,21 @@ public sealed class MatchingEngine
             return Errors.None;
         }
 
-        var restingOrder = new RestingOrder(cmd.OrderId, cmd.UserId, cmd.Price, remaining, cmd.OrderSide, cmd.StockIndex);
+        var restingOrder =
+            new RestingOrder(cmd.OrderId, cmd.UserId, cmd.Price, remaining, cmd.OrderSide, cmd.StockIndex);
 
         var idx = _pool.Rent(in restingOrder);
-        if (idx == -1)
-        {
-            return Errors.CapacityExceeded;
-        }
-        
+        if (idx == -1) return Errors.CapacityExceeded;
+
         var result = book.Link(idx);
         if (result != Errors.None)
         {
             _pool.Return(ref idx);
+            return result;
         }
+
+        var res = _indexOrder.Set(cmd.OrderId, idx);
+        if (res == -1) FailFast.Fatal("Duplicate order in indexOrder in main branch!");
 
         return result;
     }
@@ -167,7 +184,7 @@ internal static class FailFast
         Environment.FailFast(message);
         throw new UnreachableException();
     }
-    
+
     [DoesNotReturn]
     public static void Fatal(string message)
     {
