@@ -7,10 +7,11 @@ internal sealed class OrderBook(OrderPool pool, int maxLevels)
     public BookSide Bids { get; } = new(false, maxLevels);
     public BookSide Asks { get; } = new(true, maxLevels);
 
-    public int Fill(OrderSide side, long limitPrice, int maxQuantity, out Guid counterOrderId, out long price)
+    public int Fill(OrderSide side, long limitPrice, int maxQuantity, out Guid counterOrderId, out long price, out int oldHeadIdx)
     {
         var bookSide = side == OrderSide.Buy ? Asks : Bids;
 
+        oldHeadIdx = -1;
         price = -1;
         counterOrderId = Guid.Empty;
 
@@ -31,11 +32,10 @@ internal sealed class OrderBook(OrderPool pool, int maxLevels)
 
         if (head.Remaining == 0)
         {
-            var oldHeadIdx = peeked.Head;
+            oldHeadIdx = peeked.Head;
             peeked.Head = head.Next;
             if (peeked.Head == -1) peeked.Tail = -1;
             if (peeked.Head != -1) pool.Get(peeked.Head).Prev = -1;
-            pool.Return(ref oldHeadIdx);
         }
 
         if (peeked.Head == -1) bookSide.PopLevel();
@@ -43,13 +43,9 @@ internal sealed class OrderBook(OrderPool pool, int maxLevels)
         return q;
     }
 
-    public Errors Apply(in RestingOrder order, out int slot)
+    public Errors Link(int slot)
     {
-        slot = -1;
-
-        var poolIdx = pool.Rent(order);
-        slot = poolIdx;
-        if (poolIdx == -1) return Errors.CapacityExceeded;
+        var order = pool.Get(slot);
 
         var side = order.Side == OrderSide.Buy ? Bids : Asks;
 
@@ -58,14 +54,37 @@ internal sealed class OrderBook(OrderPool pool, int maxLevels)
 
         if (result != Errors.None)
         {
-            pool.Return(ref poolIdx);
-            slot = poolIdx;
             return result;
         }
 
         ref var level = ref side[idx];
-        Enqueue(ref level, poolIdx);
+        Enqueue(ref level, slot);
 
+        return Errors.None;
+    }
+
+    public Errors Unlink(int slot)
+    {
+        ref readonly var order = ref pool.Get(slot);
+
+        var side = order.Side == OrderSide.Buy ? Bids : Asks;
+
+        var res = side.FindLevel(order.Price, out var idx);
+        if (res != Errors.None) FailFast.Fatal("Unreachable area due to causal dependencies!");
+        
+        ref var level = ref side[idx];
+        
+        var prev = order.Prev;
+        var next = order.Next;
+
+        if (prev != -1) pool.Get(prev).Next = next;
+        else level.Head = next;
+
+        if (next != -1) pool.Get(next).Prev = prev;
+        else level.Tail = prev;
+        
+        level.Quantity -= order.Remaining;
+        if (level.Head == -1) side.RemoveLevel(idx);
         return Errors.None;
     }
 

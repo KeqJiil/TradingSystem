@@ -8,14 +8,15 @@ namespace Matcher.Tests.Books;
 public class OrderBookTests
 {
     [Fact]
-    public void Apply_EmptyBook_SetsHeadAndTailToSlot()
+    public void Link_EmptyBook_SetsHeadAndTailToSlot()
     {
         var order = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Buy);
 
         var pool = new OrderPool();
         var book = new OrderBook(pool, 1000);
 
-        var res = book.Apply(in order, out var idx);
+        var slot = pool.Rent(in order);
+        var res = book.Link(slot);
 
         Assert.Equal(Errors.None, res);
         Assert.Equal(new PriceLevel(100, 10, 0, 0), book.Bids[0]);
@@ -23,7 +24,7 @@ public class OrderBookTests
     }
 
     [Fact]
-    public void Apply_SamePriceTwice_LinksSecondAfterFirst()
+    public void Link_SamePriceTwice_LinksSecondAfterFirst()
     {
         var order = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Buy);
         var order2 = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Buy);
@@ -31,14 +32,14 @@ public class OrderBookTests
         var pool = new OrderPool();
         var book = new OrderBook(pool, 1000);
 
-        book.Apply(in order, out _);
-        book.Apply(in order2, out _);
-        
+        Rest(pool, book, order);
+        Rest(pool, book, order2);
+
         Assert.Equal(1, pool.Get(0).Next);
     }
 
     [Fact]
-    public void Apply_SamePriceSeveralOrders_KeepsArrivalOrder()
+    public void Link_SamePriceSeveralOrders_KeepsArrivalOrder()
     {
         var order = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Buy);
         var order2 = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Buy);
@@ -47,73 +48,73 @@ public class OrderBookTests
         var pool = new OrderPool();
         var book = new OrderBook(pool, 1000);
 
-        book.Apply(in order, out _);
-        book.Apply(in order2, out _);
-        book.Apply(in order3, out _);
+        Rest(pool, book, order);
+        Rest(pool, book, order2);
+        Rest(pool, book, order3);
 
         Assert.Equal(1, pool.Get(0).Next);
         Assert.Equal(2, pool.Get(1).Next);
     }
 
     [Fact]
-    public void Apply_SamePrice_SumsRemainingIntoLevelQuantity()
+    public void Link_SamePrice_SumsRemainingIntoLevelQuantity()
     {
         var order = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Buy);
         var order2 = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Buy);
-        
+
         var pool = new OrderPool();
         var book = new OrderBook(pool, 1000);
 
-        book.Apply(in order, out _);
-        book.Apply(in order2, out _);
-        
+        Rest(pool, book, order);
+        Rest(pool, book, order2);
+
         Assert.Equal(20, book.Bids[0].Quantity);
     }
 
     [Fact]
-    public void Apply_BuyOrder_GoesToBids()
+    public void Link_BuyOrder_GoesToBids()
     {
         var order = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Buy);
-        
+
         var pool = new OrderPool();
         var book = new OrderBook(pool, 1000);
 
-        book.Apply(in order, out _);
-        
+        Rest(pool, book, order);
+
         Assert.False(book.Bids.IsEmpty);
         Assert.True(book.Asks.IsEmpty);
     }
 
     [Fact]
-    public void Apply_SellOrder_GoesToAsks()
+    public void Link_SellOrder_GoesToAsks()
     {
         var order = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Sell);
-        
+
         var pool = new OrderPool();
         var book = new OrderBook(pool, 1000);
 
-        book.Apply(in order, out _);
-        
+        Rest(pool, book, order);
+
         Assert.True(book.Bids.IsEmpty);
         Assert.False(book.Asks.IsEmpty);
     }
 
     [Fact]
-    public void Apply_NewPrice_CreatesLevelWithOrder()
+    public void Link_NewPrice_CreatesLevelWithOrder()
     {
         var order = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Sell);
-        
+
         var pool = new OrderPool();
         var book = new OrderBook(pool, 1000);
 
-        book.Apply(in order, out _);
-        
+        Rest(pool, book, order);
+
         Assert.Equal(10, book.Asks[0].Quantity);
         Assert.Equal(100, book.Asks[0].Price);
     }
 
     [Fact]
-    public void Apply_DifferentPrices_KeepsSeparateQueues()
+    public void Link_DifferentPrices_KeepsSeparateQueues()
     {
         var order = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Buy);
         var order2 = CreateOrder(price: 101, r: 5, orderSide: OrderSide.Buy);
@@ -121,8 +122,8 @@ public class OrderBookTests
         var pool = new OrderPool();
         var book = new OrderBook(pool, 1000);
 
-        book.Apply(in order, out var slot);
-        book.Apply(in order2, out var slot2);
+        var slot = Rest(pool, book, order);
+        var slot2 = Rest(pool, book, order2);
 
         Assert.Equal(new PriceLevel(100, 10, slot, slot), book.Bids[0]);
         Assert.Equal(new PriceLevel(101, 5, slot2, slot2), book.Bids[1]);
@@ -131,56 +132,32 @@ public class OrderBookTests
     }
 
     [Fact]
-    public void Apply_Success_ReturnsSlotHoldingOrder()
-    {
-        var order = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Sell);
-        
-        var pool = new OrderPool();
-        var book = new OrderBook(pool, 1000);
-
-        book.Apply(in order, out _);
-        
-        Assert.Equal(order.OrderId, pool.Get(0).OrderId);
-    }
-
-    [Fact]
-    public void Apply_PoolFull_ReturnsCapacityExceededAndBookUnchanged()
-    {
-        var order = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Sell);
-        
-        var pool = new OrderPool(0);
-        var book = new OrderBook(pool, 1000);
-
-        var res = book.Apply(in order, out _);
-        
-        Assert.Equal(Errors.CapacityExceeded, res);
-        Assert.True(book.Asks.IsEmpty);
-        Assert.True(book.Bids.IsEmpty);
-    }
-
-    [Fact]
-    public void Apply_SideFullNewPrice_ReturnsCapacityExceededAndFreesSlot()
+    public void Link_SideFullNewPrice_ReturnsCapacityExceededAndBookUnchanged()
     {
         var order = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Sell);
         var rejected = CreateOrder(price: 101, r: 5, orderSide: OrderSide.Sell);
         var order3 = CreateOrder(price: 100, r: 3, orderSide: OrderSide.Sell);
 
-        var pool = new OrderPool(2);
+        var pool = new OrderPool(3);
         var book = new OrderBook(pool, 1);
 
-        book.Apply(in order, out var slot);
-        var rejectedRes = book.Apply(in rejected, out var rejectedSlot);
-        var res = book.Apply(in order3, out var slot3);
+        var slot = Rest(pool, book, order);
+        var rejectedSlot = pool.Rent(in rejected);
+        var rejectedRes = book.Link(rejectedSlot);
 
         Assert.Equal(Errors.CapacityExceeded, rejectedRes);
-        Assert.Equal(-1, rejectedSlot);
-        Assert.Equal(Errors.None, res);
+        Assert.True(pool.IsInUse(rejectedSlot));
+        Assert.Equal(1, book.Asks.Count);
+        Assert.Equal(new PriceLevel(100, 10, slot, slot), book.Asks[0]);
+
+        var slot3 = Rest(pool, book, order3);
+
         Assert.Equal(new PriceLevel(100, 13, slot, slot3), book.Asks[0]);
         Assert.Equal(slot3, pool.Get(slot).Next);
     }
 
     [Fact]
-    public void Apply_SideFullExistingPrice_AppendsToLevelQueue()
+    public void Link_SideFullExistingPrice_AppendsToLevelQueue()
     {
         var order = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Buy);
         var order2 = CreateOrder(price: 100, r: 5, orderSide: OrderSide.Buy);
@@ -188,17 +165,16 @@ public class OrderBookTests
         var pool = new OrderPool();
         var book = new OrderBook(pool, 1);
 
-        book.Apply(in order, out var slot);
-        var res = book.Apply(in order2, out var slot2);
+        var slot = Rest(pool, book, order);
+        var slot2 = Rest(pool, book, order2);
 
-        Assert.Equal(Errors.None, res);
         Assert.Equal(new PriceLevel(100, 15, slot, slot2), book.Bids[0]);
         Assert.Equal(slot2, pool.Get(slot).Next);
         Assert.Equal(-1, pool.Get(slot2).Next);
     }
 
     [Fact]
-    public void Apply_ThreeOrdersSameLevel_PrevLinksToPreviousTail()
+    public void Link_ThreeOrdersSameLevel_PrevLinksToPreviousTail()
     {
         var order = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Buy);
         var order2 = CreateOrder(price: 100, r: 5, orderSide: OrderSide.Buy);
@@ -207,9 +183,9 @@ public class OrderBookTests
         var pool = new OrderPool();
         var book = new OrderBook(pool, 1);
 
-        book.Apply(in order, out var slot);
-        book.Apply(in order2, out var slot2);
-        book.Apply(in order3, out var slot3);
+        var slot = Rest(pool, book, order);
+        var slot2 = Rest(pool, book, order2);
+        var slot3 = Rest(pool, book, order3);
 
         Assert.Equal(-1, pool.Get(slot).Prev);
         Assert.Equal(slot, pool.Get(slot2).Prev);
@@ -225,15 +201,16 @@ public class OrderBookTests
         var pool = new OrderPool();
         var book = new OrderBook(pool, 1);
 
-        book.Apply(in a, out var slotA);
+        var slotA = Rest(pool, book, a);
 
-        var filled = book.Fill(OrderSide.Buy, 100, 4, out var id, out var price);
+        var filled = book.Fill(OrderSide.Buy, 100, 4, out var id, out var price, out var filledMakerSlot);
 
         Assert.Equal(4, filled);
         Assert.Equal(a.OrderId, id);
         Assert.Equal(100, price);
         Assert.Equal(new PriceLevel(100, 6, slotA, slotA), book.Asks[0]);
         Assert.Equal(6, pool.Get(slotA).Remaining);
+        Assert.Equal(-1, filledMakerSlot);
     }
 
     [Fact]
@@ -245,10 +222,10 @@ public class OrderBookTests
         var pool = new OrderPool();
         var book = new OrderBook(pool, 1);
 
-        book.Apply(in a, out _);
-        book.Apply(in b, out var slotB);
+        Rest(pool, book, a);
+        var slotB = Rest(pool, book, b);
 
-        var filled = book.Fill(OrderSide.Buy, 100, 10, out var id, out _);
+        var filled = book.Fill(OrderSide.Buy, 100, 10, out var id, out _, out _);
 
         Assert.Equal(10, filled);
         Assert.Equal(a.OrderId, id);
@@ -263,40 +240,32 @@ public class OrderBookTests
         var pool = new OrderPool();
         var book = new OrderBook(pool, 1);
 
-        book.Apply(in a, out _);
+        Rest(pool, book, a);
 
-        var filled = book.Fill(OrderSide.Buy, 100, 10, out _, out _);
+        var filled = book.Fill(OrderSide.Buy, 100, 10, out _, out _, out _);
 
         Assert.Equal(10, filled);
         Assert.True(book.Asks.IsEmpty);
     }
 
     [Fact]
-    public void Fill_HeadFullyFilled_ReturnsSlotToPool()
+    public void Fill_HeadFullyFilled_ReportsMakerSlotAndKeepsItRented()
     {
         var a = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Sell);
-        var b = CreateOrder(price: 100, r: 5, orderSide: OrderSide.Sell);
-        var c = CreateOrder(price: 100, r: 7, orderSide: OrderSide.Sell);
 
         var pool = new OrderPool(1);
         var book = new OrderBook(pool, 1);
 
-        var resA = book.Apply(in a, out var slotA);
-        var resB = book.Apply(in b, out _);
+        var slotA = Rest(pool, book, a);
 
-        Assert.Equal(Errors.None, resA);
-        Assert.Equal(Errors.CapacityExceeded, resB);
+        book.Fill(OrderSide.Buy, 100, 10, out _, out _, out var filledMakerSlot);
 
-        book.Fill(OrderSide.Buy, 100, 10, out _, out _);
-
-        var resC = book.Apply(in c, out var slotC);
-
-        Assert.Equal(Errors.None, resC);
-        Assert.Equal(slotA, slotC);
+        Assert.Equal(slotA, filledMakerSlot);
+        Assert.True(pool.IsInUse(slotA));
     }
 
     [Fact]
-    public void Fill_AfterLevelEmptied_NewApplyStartsNewQueue()
+    public void Fill_AfterLevelEmptied_NewLinkStartsNewQueue()
     {
         var a = CreateOrder(price: 100, r: 10, orderSide: OrderSide.Sell);
         var b = CreateOrder(price: 100, r: 7, orderSide: OrderSide.Sell);
@@ -304,9 +273,9 @@ public class OrderBookTests
         var pool = new OrderPool();
         var book = new OrderBook(pool, 1);
 
-        book.Apply(in a, out _);
-        book.Fill(OrderSide.Buy, 100, 10, out _, out _);
-        book.Apply(in b, out var slotB);
+        Rest(pool, book, a);
+        book.Fill(OrderSide.Buy, 100, 10, out _, out _, out _);
+        var slotB = Rest(pool, book, b);
 
         Assert.Equal(new PriceLevel(100, 7, slotB, slotB), book.Asks[0]);
         Assert.Equal(-1, pool.Get(slotB).Next);
@@ -319,8 +288,8 @@ public class OrderBookTests
         var pool = new OrderPool();
         var book = new OrderBook(pool, 1);
 
-        var a = book.Fill(OrderSide.Buy, 100, 10, out var guid, out var price);
-        
+        var a = book.Fill(OrderSide.Buy, 100, 10, out var guid, out var price, out _);
+
         Assert.Equal(0, a);
         Assert.Equal(Guid.Empty, guid);
         Assert.Equal(-1, price);
@@ -334,9 +303,9 @@ public class OrderBookTests
         var pool = new OrderPool();
         var book = new OrderBook(pool, 1);
 
-        book.Apply(in a, out var slotA);
+        var slotA = Rest(pool, book, a);
 
-        var filled = book.Fill(OrderSide.Buy, 100, 10, out var id, out var price);
+        var filled = book.Fill(OrderSide.Buy, 100, 10, out var id, out var price, out _);
 
         Assert.Equal(0, filled);
         Assert.Equal(Guid.Empty, id);
@@ -354,10 +323,10 @@ public class OrderBookTests
         var pool = new OrderPool();
         var book = new OrderBook(pool, 1);
 
-        book.Apply(in order, out var slot);
-        book.Apply(in order2, out var slot2);
+        Rest(pool, book, order);
+        var slot2 = Rest(pool, book, order2);
 
-        var filled = book.Fill(OrderSide.Buy, 100, 10, out _, out _);
+        var filled = book.Fill(OrderSide.Buy, 100, 10, out _, out _, out _);
 
         Assert.Equal(10, filled);
         Assert.Equal(slot2, book.Asks[0].Head);
@@ -365,9 +334,150 @@ public class OrderBookTests
         Assert.Equal(-1, pool.Get(slot2).Prev);
     }
 
+    [Fact]
+    public void Unlink_OnlyOrder_RemovesLevel()
+    {
+        var d = CreateOrder(price: 101, r: 8, orderSide: OrderSide.Sell);
+
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+
+        var slotD = Rest(pool, book, d);
+
+        var res = book.Unlink(slotD);
+
+        Assert.Equal(Errors.None, res);
+        Assert.True(book.Asks.IsEmpty);
+    }
+
+    [Fact]
+    public void Unlink_Head_NextBecomesHead()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+
+        var (slotA, slotB, slotC) = RestThreeSells(pool, book);
+
+        book.Unlink(slotA);
+
+        Assert.Equal(slotB, book.Asks[0].Head);
+        Assert.Equal(slotC, book.Asks[0].Tail);
+        Assert.Equal(-1, pool.Get(slotB).Prev);
+    }
+
+    [Fact]
+    public void Unlink_Tail_PrevBecomesTail()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+
+        var (slotA, slotB, slotC) = RestThreeSells(pool, book);
+
+        book.Unlink(slotC);
+
+        Assert.Equal(slotA, book.Asks[0].Head);
+        Assert.Equal(slotB, book.Asks[0].Tail);
+        Assert.Equal(-1, pool.Get(slotB).Next);
+    }
+
+    [Fact]
+    public void Unlink_Middle_LinksNeighbours()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+
+        var (slotA, slotB, slotC) = RestThreeSells(pool, book);
+
+        book.Unlink(slotB);
+
+        Assert.Equal(slotC, pool.Get(slotA).Next);
+        Assert.Equal(slotA, pool.Get(slotC).Prev);
+        Assert.Equal(slotA, book.Asks[0].Head);
+        Assert.Equal(slotC, book.Asks[0].Tail);
+    }
+
+    [Fact]
+    public void Unlink_ReducesLevelQuantity()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+
+        var (_, slotB, _) = RestThreeSells(pool, book);
+
+        book.Unlink(slotB);
+
+        Assert.Equal(11, book.Asks[0].Quantity);
+    }
+
+    [Fact]
+    public void Unlink_LastOrderOfMiddleLevel_OtherLevelsKeepOrder()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+
+        var slot100 = Rest(pool, book, CreateOrder(price: 100, r: 5, orderSide: OrderSide.Sell));
+        var slot101 = Rest(pool, book, CreateOrder(price: 101, r: 4, orderSide: OrderSide.Sell));
+        var slot102 = Rest(pool, book, CreateOrder(price: 102, r: 6, orderSide: OrderSide.Sell));
+
+        book.Unlink(slot101);
+
+        Assert.Equal(2, book.Asks.Count);
+        Assert.Equal(new PriceLevel(102, 6, slot102, slot102), book.Asks[0]);
+        Assert.Equal(new PriceLevel(100, 5, slot100, slot100), book.Asks[1]);
+    }
+
+    [Fact]
+    public void Unlink_BuyOrder_LeavesAsksUntouched()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+
+        var buySlot = Rest(pool, book, CreateOrder(price: 99, r: 3, orderSide: OrderSide.Buy));
+        var sellSlot = Rest(pool, book, CreateOrder(price: 100, r: 7, orderSide: OrderSide.Sell));
+        var before = book.Asks[0];
+
+        book.Unlink(buySlot);
+
+        Assert.True(book.Bids.IsEmpty);
+        Assert.Equal(before, book.Asks[0]);
+        Assert.Equal(new PriceLevel(100, 7, sellSlot, sellSlot), book.Asks[0]);
+    }
+
+    [Fact]
+    public void Unlink_KeepsSlotRented()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+
+        var slot = Rest(pool, book, CreateOrder(price: 100, r: 5, orderSide: OrderSide.Sell));
+
+        book.Unlink(slot);
+
+        Assert.True(pool.IsInUse(slot));
+    }
+
+    private static (int A, int B, int C) RestThreeSells(OrderPool pool, OrderBook book)
+    {
+        var slotA = Rest(pool, book, CreateOrder(price: 100, r: 5, orderSide: OrderSide.Sell));
+        var slotB = Rest(pool, book, CreateOrder(price: 100, r: 4, orderSide: OrderSide.Sell));
+        var slotC = Rest(pool, book, CreateOrder(price: 100, r: 6, orderSide: OrderSide.Sell));
+
+        return (slotA, slotB, slotC);
+    }
+
+    private static int Rest(OrderPool pool, OrderBook book, RestingOrder order)
+    {
+        var slot = pool.Rent(in order);
+        var res = book.Link(slot);
+
+        Assert.Equal(Errors.None, res);
+
+        return slot;
+    }
+
     private static RestingOrder CreateOrder(Guid? oId = null, Guid? uId = null, long price = 100, int r = 10,
         OrderSide orderSide = OrderSide.Buy)
     {
-        return new RestingOrder(oId ?? Guid.NewGuid(), uId ?? Guid.NewGuid(), price, r, orderSide, -1, -1);
+        return new RestingOrder(oId ?? Guid.NewGuid(), uId ?? Guid.NewGuid(), price, r, orderSide, 0);
     }
 }

@@ -2,15 +2,16 @@ using Matcher.Core.Enums;
 
 namespace Matcher.Core.Books;
 
-internal struct RestingOrder(Guid orderId, Guid userId, long price, int remaining, OrderSide side, int next, int prev)
+internal struct RestingOrder(Guid orderId, Guid userId, long price, int remaining, OrderSide side, int stockIndex)
 {
     public Guid OrderId { get; } = orderId;
     public Guid UserId { get; } = userId;
     public long Price { get; } = price;
     private int _remaining = remaining;
+    public int Next { get; set; } = -1;
+    public int Prev { get; set; } = -1;
+    public int StockIndex { get; } = stockIndex;
     public OrderSide Side { get; } = side;
-    public int Next { get; set; } = next;
-    public int Prev { get; set; } = prev;
 
     public int Remaining => _remaining;
 
