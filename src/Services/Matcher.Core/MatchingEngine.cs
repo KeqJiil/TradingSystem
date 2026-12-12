@@ -53,15 +53,8 @@ public sealed class MatchingEngine
             return Errors.None;
         }
 
-        ref readonly var order = ref _pool.Get(slot);
-        _books[order.StockIndex].Unlink(slot);
-        var removeRes = _indexOrder.Remove(cmd.OrderId);
-        if (removeRes == -1) FailFast.Fatal("Unreachable code");
+        CancelResting(_books[_pool.Get(slot).StockIndex], slot, Reason.UserRequested);
 
-        _pool.Return(ref slot);
-        
-        Emit(MatcherEvent.Canceled(cmd.OrderId, Reason.UserRequested));
-        
         return Errors.None;
     }
 
@@ -101,7 +94,7 @@ public sealed class MatchingEngine
 
         var limit = cmd.OrderType == OrderType.Limit ? cmd.Price : cmd.OrderSide == OrderSide.Buy ? long.MaxValue : 0;
 
-        if (cmd.TimeInForce == TimeInForce.Fok && !book.CanFill(cmd.OrderSide, limit, cmd.Quantity))
+        if (cmd.TimeInForce == TimeInForce.Fok && !book.CanFill(cmd.OrderSide, limit, cmd.Quantity, cmd.UserId))
         {
             Emit(MatcherEvent.Rejected(cmd.OrderId, Reason.FokNotFilled));
             return Errors.None;
@@ -132,6 +125,16 @@ public sealed class MatchingEngine
 
         while (remaining > 0)
         {
+            var slot = book.PeekBest(cmd.OrderSide, limit);
+            if (slot == -1) break;
+
+            ref readonly var maker = ref _pool.Get(slot);
+            if (maker.UserId == cmd.UserId)
+            {
+                CancelResting(book, slot, Reason.SelfTrade);
+                continue;
+            }
+
             var executed = book
                 .Fill(cmd.OrderSide, limit, remaining, out var counterOrderId, out var price, out var oldIdx);
             if (oldIdx != -1)
@@ -182,6 +185,15 @@ public sealed class MatchingEngine
     private void Emit(in MatcherEvent evt)
     {
         _events[_count++] = evt;
+    }
+
+    private void CancelResting(OrderBook book, int slot, Reason reason)
+    {
+        var orderId = _pool.Get(slot).OrderId;
+        book.Unlink(slot);
+        if (_indexOrder.Remove(orderId) == -1) FailFast.Fatal("Corrupted state in matcher during cancellation");
+        _pool.Return(ref slot);
+        Emit(MatcherEvent.Canceled(orderId, reason));
     }
 }
 

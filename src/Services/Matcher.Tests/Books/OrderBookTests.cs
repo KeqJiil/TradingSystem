@@ -576,6 +576,111 @@ public class OrderBookTests
         Assert.Equal(bidsCount, book.Bids.Count);
     }
 
+    [Fact]
+    public void CanFill_OwnOrderSkippedEnoughFromOthers_ReturnsTrue()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+        var (a, b, c) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        RestBaseAsks(pool, book, a, b, c);
+
+        Assert.True(book.CanFill(OrderSide.Buy, 101, 7, a));
+    }
+
+    [Fact]
+    public void CanFill_EnoughOnlyWithOwnOrders_ReturnsFalse()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+        var (a, b, c) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        RestBaseAsks(pool, book, a, b, c);
+
+        Assert.False(book.CanFill(OrderSide.Buy, 101, 8, a));
+    }
+
+    [Fact]
+    public void CanFill_LiquidityBeyondLimit_ReturnsFalse()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+        var (a, b, c) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        RestBaseAsks(pool, book, a, b, c);
+
+        Assert.False(book.CanFill(OrderSide.Buy, 100, 5, a));
+    }
+
+    [Fact]
+    public void CanFill_OwnOrderBeyondLimit_DoesNotMatter()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+        var (a, b, c) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        RestBaseAsks(pool, book, a, b, c);
+
+        Assert.True(book.CanFill(OrderSide.Buy, 100, 9, b));
+    }
+
+    [Fact]
+    public void CanFill_LevelQuantityEnoughButPartOwn_ReturnsFalse()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+        var (a, b, c) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        RestBaseAsks(pool, book, a, b, c);
+
+        Assert.Equal(9, book.Asks[1].Quantity);
+        Assert.Equal(100, book.Asks[1].Price);
+        Assert.False(book.CanFill(OrderSide.Buy, 100, 9, c));
+    }
+
+    [Fact]
+    public void CanFill_SellTaker_WalksBids()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+        var (a, b, d) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+
+        Rest(pool, book, CreateOrder(uId: a, price: 99, r: 5, orderSide: OrderSide.Buy));
+        Rest(pool, book, CreateOrder(uId: d, price: 99, r: 4, orderSide: OrderSide.Buy));
+        Rest(pool, book, CreateOrder(uId: b, price: 98, r: 3, orderSide: OrderSide.Buy));
+
+        Assert.True(book.CanFill(OrderSide.Sell, 98, 7, a));
+        Assert.False(book.CanFill(OrderSide.Sell, 99, 5, a));
+    }
+
+    [Fact]
+    public void CanFill_DoesNotChangeBook()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+        var (a, b, c) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        RestBaseAsks(pool, book, a, b, c);
+
+        var slots = Enumerable.Range(0, 4).ToArray();
+        var levelsBefore = new[] { book.Asks[0], book.Asks[1] };
+        var ordersBefore = slots.Select(s => (pool.Get(s).Remaining, pool.Get(s).Next, pool.Get(s).Prev)).ToArray();
+
+        Assert.True(book.CanFill(OrderSide.Buy, 101, 7, a));
+        Assert.False(book.CanFill(OrderSide.Buy, 101, 8, a));
+        Assert.False(book.CanFill(OrderSide.Buy, 100, 5, a));
+        Assert.True(book.CanFill(OrderSide.Buy, 100, 9, b));
+
+        Assert.Equal(2, book.Asks.Count);
+        Assert.Equal(levelsBefore[0], book.Asks[0]);
+        Assert.Equal(levelsBefore[1], book.Asks[1]);
+        Assert.Equal(ordersBefore, slots.Select(s => (pool.Get(s).Remaining, pool.Get(s).Next, pool.Get(s).Prev)).ToArray());
+    }
+
+    private static (int M, int N, int X, int S) RestBaseAsks(OrderPool pool, OrderBook book, Guid a, Guid b, Guid c)
+    {
+        var m = Rest(pool, book, CreateOrder(uId: a, price: 100, r: 5, orderSide: OrderSide.Sell));
+        var n = Rest(pool, book, CreateOrder(uId: c, price: 100, r: 4, orderSide: OrderSide.Sell));
+        var x = Rest(pool, book, CreateOrder(uId: b, price: 101, r: 3, orderSide: OrderSide.Sell));
+        var s = Rest(pool, book, CreateOrder(uId: a, price: 101, r: 2, orderSide: OrderSide.Sell));
+
+        return (m, n, x, s);
+    }
+
     private static int Rest(OrderPool pool, OrderBook book, RestingOrder order)
     {
         var slot = pool.Rent(in order);
