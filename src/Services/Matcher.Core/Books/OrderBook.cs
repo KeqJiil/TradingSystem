@@ -88,7 +88,7 @@ internal sealed class OrderBook(OrderPool pool, int maxLevels)
         return Errors.None;
     }
 
-    public bool CanFill(OrderSide takerSide, long limitPrice, int quantity)
+    public bool CanFill(OrderSide takerSide, long limitPrice, int quantity, Guid userId)
     {
         var bookSide = takerSide == OrderSide.Buy ? Asks : Bids;
         var totalQuantity = 0;
@@ -97,11 +97,31 @@ internal sealed class OrderBook(OrderPool pool, int maxLevels)
         {
             ref readonly var top = ref bookSide[i];
             if (ComparePrice(limitPrice, top.Price, takerSide == OrderSide.Buy)) break;
-            totalQuantity += top.Quantity;
-            if (totalQuantity >= quantity) return true;
+            for (var s = top.Head; s != -1;)
+            {
+                ref readonly var order = ref pool.Get(s);
+                if (order.UserId != userId)
+                {
+                    totalQuantity += order.Remaining;
+                    if (totalQuantity >= quantity) return true;
+                }
+
+                s = order.Next;
+            }
         }
 
         return false;
+    }
+
+    public int PeekBest(OrderSide takerSide, long limit)
+    {
+        var side = takerSide == OrderSide.Buy ? Asks : Bids;
+        if (side.IsEmpty) return -1;
+
+        ref readonly var peeked = ref side.Peek();
+        if (ComparePrice(limit, peeked.Price, takerSide == OrderSide.Buy)) return -1;
+
+        return peeked.Head;
     }
 
     private void Enqueue(ref PriceLevel level, int slot)
