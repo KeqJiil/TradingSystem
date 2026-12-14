@@ -13,6 +13,7 @@ public sealed class MatchingEngine
     private int _count;
     private readonly OrderPool _pool;
     private readonly OrderBook[] _books;
+    private readonly byte[] _closedBooks;
     private int _availableBookIndex;
     private readonly IndexOrder _indexOrder;
 
@@ -25,6 +26,7 @@ public sealed class MatchingEngine
                                10]; // if new stock is added during runtime we will have extra space for it
         _availableBookIndex = maxInstruments;
         _indexOrder = new IndexOrder(poolCapacity);
+        _closedBooks = new byte[_books.Length];
         for (var i = 0; i < maxInstruments; i++)
             _books[i] = new OrderBook(_pool, maxLevelsByStock is not null ? maxLevelsByStock[i] : maxLevels);
     }
@@ -69,6 +71,12 @@ public sealed class MatchingEngine
         if ((uint)cmd.StockIndex >= (uint)_availableBookIndex)
         {
             Emit(MatcherEvent.Rejected(cmd.OrderId, Reason.UnknownInstrument));
+            return Errors.None;
+        }
+
+        if (_closedBooks[cmd.StockIndex] != 0)
+        {
+            Emit(MatcherEvent.Rejected(cmd.OrderId, Reason.TradingClosed));
             return Errors.None;
         }
 
@@ -182,6 +190,31 @@ public sealed class MatchingEngine
         return result;
     }
 
+    public int AddInstrument(int maxStockLevel)
+    {
+        if (_availableBookIndex == _books.Length) FailFast.Fatal("Extra instrument slots has ran out!");
+
+        _books[_availableBookIndex++] = new OrderBook(_pool, maxStockLevel);
+
+        return _availableBookIndex - 1;
+    }
+
+    public int CloseInstrument(uint pos)
+    {
+        if (pos >= _availableBookIndex) return -1;
+
+        _closedBooks[pos] = 1;
+        return 0;
+    }
+
+    public int OpenInstrument(uint pos)
+    {
+        if (pos >= _availableBookIndex) return -1;
+
+        _closedBooks[pos] = 0;
+        return 0;
+    }
+    
     private void Emit(in MatcherEvent evt)
     {
         _events[_count++] = evt;
