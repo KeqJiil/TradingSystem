@@ -66,7 +66,7 @@ public readonly record struct MatcherEvent(
             EventKind.Accepted,
             Reason.None);
     }
-    
+
     public static MatcherEvent CancelRejected(
         Guid orderId, Reason reason)
     {
@@ -78,5 +78,11 @@ public readonly record struct MatcherEvent(
             0,
             EventKind.CancelRejected,
             reason);
+    }
+
+    public static MatcherEvent Expired(
+        Guid orderId)
+    {
+        return new MatcherEvent(orderId, Guid.Empty, 0, 0, 0, EventKind.Expired, Reason.None);
     }
 };
