@@ -5,9 +5,9 @@ namespace Matcher.Core.Books;
 
 internal sealed class OrderBook(OrderPool pool, int maxLevelsInput)
 {
-    public int MaxLevels { get; private set; } = maxLevelsInput;
     public BookSide Bids { get; } = new(false, maxLevelsInput);
     public BookSide Asks { get; } = new(true, maxLevelsInput);
+    public int MaxLevels => maxLevelsInput;
 
     public int SnapshotSize => 4 + Bids.SnapshotSize + Asks.SnapshotSize;
 
@@ -27,7 +27,7 @@ internal sealed class OrderBook(OrderPool pool, int maxLevelsInput)
 
         var red = 4;
         var maxLevels = MemoryMarshal.Read<int>(source);
-        if (maxLevels != MaxLevels) return Errors.InvalidOperation;
+        if (maxLevels != maxLevelsInput) return Errors.InvalidOperation;
 
         var bidsRes = Bids.ReadFrom(source[red..], out var bidsRead);
         red += bidsRead;

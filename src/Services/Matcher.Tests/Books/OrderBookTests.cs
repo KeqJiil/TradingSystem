@@ -695,7 +695,6 @@ public class OrderBookTests
         Assert.Equal(Errors.None, target.ReadFrom(buffer, out var read));
 
         Assert.Equal(written, read);
-        Assert.Equal(source.MaxLevels, target.MaxLevels);
         AssertSameLevels(source, target);
     }
 
