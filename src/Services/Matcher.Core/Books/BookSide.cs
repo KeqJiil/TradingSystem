@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Matcher.Core.Enums;
 
 namespace Matcher.Core.Books;
@@ -11,6 +13,28 @@ internal sealed class BookSide(bool asks, int maxLevels = 10_000)
 
     public int Count => _count;
     public bool IsEmpty => _count == 0;
+
+    public int SnapshotSize => 4 + _maxLevels * Unsafe.SizeOf<PriceLevel>();
+
+    public int WriteTo(Span<byte> destination)
+    {
+        MemoryMarshal.Write(destination, in _count);
+        var bytes = MemoryMarshal.AsBytes(_levels.AsSpan(0, _count));
+        bytes.CopyTo(destination[4..]);
+        return 4 + bytes.Length;
+    }
+
+    public Errors ReadFrom(ReadOnlySpan<byte> source, out int read)
+    {
+        read = 0;
+        var count = MemoryMarshal.Read<int>(source);
+        if (count < 0 || count > _maxLevels || source.Length < 4 + count * Unsafe.SizeOf<PriceLevel>()) return Errors.InvalidOperation;
+        _count = count;
+        var levels = MemoryMarshal.Cast<byte, PriceLevel>(source.Slice(4, count * Unsafe.SizeOf<PriceLevel>()));
+        levels.CopyTo(_levels);
+        read = 4 + count * Unsafe.SizeOf<PriceLevel>();
+        return Errors.None;
+    }
 
     public Errors AddLevel(in PriceLevel level, out int index)
     {

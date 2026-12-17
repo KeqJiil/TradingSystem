@@ -457,6 +457,163 @@ public class BookSideTests
         Assert.Equal(-1, index);
     }
 
+    [Fact]
+    public void WriteTo_ThenReadFrom_RestoresLevels()
+    {
+        var source = CreateSnapshotSide(new PriceLevel(90, 5, 3, 7), new PriceLevel(100, 8, 1, 2));
+        var buffer = new byte[source.SnapshotSize];
+        var written = source.WriteTo(buffer);
+        var target = new BookSide(true, 10);
+
+        Assert.Equal(Errors.None, target.ReadFrom(buffer, out var read));
+
+        Assert.Equal(written, read);
+        Assert.Equal(Levels(source), Levels(target));
+    }
+
+    [Fact]
+    public void ReadFrom_TrailingBytes_ReadsOnlyOwnPart()
+    {
+        var source = CreateSnapshotSide(new PriceLevel(90, 5, 3, 7), new PriceLevel(100, 8, 1, 2));
+        var buffer = new byte[source.SnapshotSize + 64];
+        var written = source.WriteTo(buffer);
+        buffer.AsSpan(written).Fill(0xFF);
+        var target = new BookSide(true, 10);
+
+        Assert.Equal(Errors.None, target.ReadFrom(buffer, out var read));
+
+        Assert.Equal(written, read);
+        Assert.Equal(Levels(source), Levels(target));
+    }
+
+    [Fact]
+    public void WriteTo_EmptySide_WritesOnlyCount()
+    {
+        var source = new BookSide(true, 10);
+        var buffer = new byte[source.SnapshotSize];
+
+        Assert.Equal(4, source.WriteTo(buffer));
+
+        var target = new BookSide(true, 10);
+        Assert.Equal(Errors.None, target.ReadFrom(buffer, out var read));
+        Assert.Equal(4, read);
+        Assert.True(target.IsEmpty);
+    }
+
+    [Fact]
+    public void WriteTo_FullSide_FitsSnapshotSize()
+    {
+        var source = new BookSide(true, 3);
+        foreach (var price in new long[] { 100, 101, 102 })
+        {
+            var level = new PriceLevel(price, 1, -1, -1);
+            source.AddLevel(in level, out _);
+        }
+
+        var buffer = new byte[source.SnapshotSize];
+
+        Assert.Equal(source.SnapshotSize, source.WriteTo(buffer));
+    }
+
+    [Fact]
+    public void ReadFrom_IntoSideWithLevels_ReplacesThem()
+    {
+        var source = CreateSnapshotSide(new PriceLevel(100, 8, 1, 2));
+        var buffer = new byte[source.SnapshotSize];
+        source.WriteTo(buffer);
+        var target = CreateSnapshotSide(new PriceLevel(50, 1, 0, 0), new PriceLevel(60, 1, 0, 0),
+            new PriceLevel(70, 1, 0, 0));
+
+        Assert.Equal(Errors.None, target.ReadFrom(buffer, out _));
+
+        Assert.Equal(Levels(source), Levels(target));
+    }
+
+    [Fact]
+    public void ReadFrom_RestoredAsks_KeepsPriceOrderOnAddLevel()
+    {
+        var source = CreateSnapshotSide(new PriceLevel(100, 1, -1, -1), new PriceLevel(90, 1, -1, -1));
+        var buffer = new byte[source.SnapshotSize];
+        source.WriteTo(buffer);
+        var target = new BookSide(true, 10);
+        Assert.Equal(Errors.None, target.ReadFrom(buffer, out _));
+        var middle = new PriceLevel(95, 1, -1, -1);
+
+        target.AddLevel(in middle, out _);
+
+        Assert.Equal(new long[] { 90, 95, 100 }, DrainPrices(target));
+    }
+
+    [Fact]
+    public void ReadFrom_CountAboveMaxLevels_ReturnsErrorAndKeepsSide()
+    {
+        var source = CreateSnapshotSide(new PriceLevel(90, 1, -1, -1), new PriceLevel(100, 1, -1, -1),
+            new PriceLevel(110, 1, -1, -1));
+        var buffer = new byte[source.SnapshotSize];
+        source.WriteTo(buffer);
+        var target = new BookSide(true, 2);
+
+        Assert.Equal(Errors.InvalidOperation, target.ReadFrom(buffer, out var read));
+
+        Assert.Equal(0, read);
+        Assert.True(target.IsEmpty);
+    }
+
+    [Fact]
+    public void ReadFrom_NegativeCount_ReturnsError()
+    {
+        var buffer = new byte[64];
+        BitConverter.TryWriteBytes(buffer, -1);
+        var target = new BookSide(true, 10);
+
+        Assert.Equal(Errors.InvalidOperation, target.ReadFrom(buffer, out var read));
+
+        Assert.Equal(0, read);
+        Assert.True(target.IsEmpty);
+    }
+
+    [Fact]
+    public void ReadFrom_TruncatedLevels_ReturnsError()
+    {
+        var source = CreateSnapshotSide(new PriceLevel(90, 1, -1, -1), new PriceLevel(100, 1, -1, -1));
+        var buffer = new byte[source.SnapshotSize];
+        var written = source.WriteTo(buffer);
+        var target = new BookSide(true, 10);
+
+        Assert.Equal(Errors.InvalidOperation, target.ReadFrom(buffer.AsSpan(0, written - 1), out var read));
+
+        Assert.Equal(0, read);
+        Assert.True(target.IsEmpty);
+    }
+
+    [Fact]
+    public void ReadFrom_SourceShorterThanCountField_ReturnsError()
+    {
+        var target = new BookSide(true, 10);
+
+        Assert.Equal(Errors.InvalidOperation, target.ReadFrom(new byte[3], out var read));
+
+        Assert.Equal(0, read);
+    }
+
+    private static BookSide CreateSnapshotSide(params PriceLevel[] levels)
+    {
+        var bookSide = new BookSide(true, 10);
+        foreach (var level in levels)
+            bookSide.AddLevel(in level, out _);
+
+        return bookSide;
+    }
+
+    private static PriceLevel[] Levels(BookSide bookSide)
+    {
+        var levels = new PriceLevel[bookSide.Count];
+        for (var i = 0; i < levels.Length; i++)
+            levels[i] = bookSide[i];
+
+        return levels;
+    }
+
     private static BookSide CreateSide(bool asks, params long[] prices)
     {
         var bookSide = new BookSide(asks);
