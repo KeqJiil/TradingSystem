@@ -668,7 +668,8 @@ public class OrderBookTests
         Assert.Equal(2, book.Asks.Count);
         Assert.Equal(levelsBefore[0], book.Asks[0]);
         Assert.Equal(levelsBefore[1], book.Asks[1]);
-        Assert.Equal(ordersBefore, slots.Select(s => (pool.Get(s).Remaining, pool.Get(s).Next, pool.Get(s).Prev)).ToArray());
+        Assert.Equal(ordersBefore,
+            slots.Select(s => (pool.Get(s).Remaining, pool.Get(s).Next, pool.Get(s).Prev)).ToArray());
     }
 
     private static (int M, int N, int X, int S) RestBaseAsks(OrderPool pool, OrderBook book, Guid a, Guid b, Guid c)
@@ -692,8 +693,8 @@ public class OrderBookTests
     }
 
     private static RestingOrder CreateOrder(Guid? oId = null, Guid? uId = null, long price = 100, int r = 10,
-        OrderSide orderSide = OrderSide.Buy)
+        OrderSide orderSide = OrderSide.Buy, TimeInForce timeInForce = TimeInForce.Gtc)
     {
-        return new RestingOrder(oId ?? Guid.NewGuid(), uId ?? Guid.NewGuid(), price, r, orderSide, 0);
+        return new RestingOrder(oId ?? Guid.NewGuid(), uId ?? Guid.NewGuid(), price, r, orderSide, 0, timeInForce);
     }
 }

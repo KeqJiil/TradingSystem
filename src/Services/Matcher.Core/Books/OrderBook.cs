@@ -124,6 +124,26 @@ internal sealed class OrderBook(OrderPool pool, int maxLevels)
         return peeked.Head;
     }
 
+    public int CollectDay(Span<int> slots, BookSide side, int count = 0)
+    {
+        for (var i = side.Count - 1; i >= 0; i--)
+        {
+            var slot = side[i].Head;
+            while (slot != -1)
+            {
+                ref readonly var item = ref pool.Get(slot);
+                if (item.Tif == TimeInForce.Day)
+                {
+                    slots[count++] = slot;
+                }
+
+                slot = item.Next;
+            }
+        }
+
+        return count;
+    }
+
     private void Enqueue(ref PriceLevel level, int slot)
     {
         ref var order = ref pool.Get(slot);

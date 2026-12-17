@@ -13,8 +13,10 @@ public sealed class MatchingEngine
     private int _count;
     private readonly OrderPool _pool;
     private readonly OrderBook[] _books;
+    private readonly byte[] _closedBooks;
     private int _availableBookIndex;
     private readonly IndexOrder _indexOrder;
+    private readonly int[] _dayBuffer;
 
     public MatchingEngine(int poolCapacity = 10000, int maxLevels = 10000, int maxInstruments = 100,
         int[]? maxLevelsByStock = null)
@@ -23,8 +25,10 @@ public sealed class MatchingEngine
         _pool = new OrderPool(poolCapacity);
         _books = new OrderBook[maxInstruments +
                                10]; // if new stock is added during runtime we will have extra space for it
+        _dayBuffer = new int[poolCapacity];
         _availableBookIndex = maxInstruments;
         _indexOrder = new IndexOrder(poolCapacity);
+        _closedBooks = new byte[_books.Length];
         for (var i = 0; i < maxInstruments; i++)
             _books[i] = new OrderBook(_pool, maxLevelsByStock is not null ? maxLevelsByStock[i] : maxLevels);
     }
@@ -53,7 +57,8 @@ public sealed class MatchingEngine
             return Errors.None;
         }
 
-        CancelResting(_books[_pool.Get(slot).StockIndex], slot, Reason.UserRequested);
+        CancelResting(_books[_pool.Get(slot).StockIndex], slot);
+        Emit(MatcherEvent.Canceled(cmd.OrderId, Reason.UserRequested));
 
         return Errors.None;
     }
@@ -69,6 +74,12 @@ public sealed class MatchingEngine
         if ((uint)cmd.StockIndex >= (uint)_availableBookIndex)
         {
             Emit(MatcherEvent.Rejected(cmd.OrderId, Reason.UnknownInstrument));
+            return Errors.None;
+        }
+
+        if (_closedBooks[cmd.StockIndex] != 0)
+        {
+            Emit(MatcherEvent.Rejected(cmd.OrderId, Reason.TradingClosed));
             return Errors.None;
         }
 
@@ -131,7 +142,9 @@ public sealed class MatchingEngine
             ref readonly var maker = ref _pool.Get(slot);
             if (maker.UserId == cmd.UserId)
             {
-                CancelResting(book, slot, Reason.SelfTrade);
+                var makerId = maker.OrderId;
+                CancelResting(book, slot);
+                Emit(MatcherEvent.Canceled(makerId, Reason.SelfTrade));
                 continue;
             }
 
@@ -164,7 +177,8 @@ public sealed class MatchingEngine
         }
 
         var restingOrder =
-            new RestingOrder(cmd.OrderId, cmd.UserId, cmd.Price, remaining, cmd.OrderSide, cmd.StockIndex);
+            new RestingOrder(cmd.OrderId, cmd.UserId, cmd.Price, remaining, cmd.OrderSide, cmd.StockIndex,
+                cmd.TimeInForce);
 
         var idx = _pool.Rent(in restingOrder);
         if (idx == -1) return Errors.CapacityExceeded;
@@ -182,18 +196,59 @@ public sealed class MatchingEngine
         return result;
     }
 
+    public int AddInstrument(int maxStockLevel)
+    {
+        if (_availableBookIndex == _books.Length) FailFast.Fatal("Extra instrument slots has ran out!");
+
+        _books[_availableBookIndex++] = new OrderBook(_pool, maxStockLevel);
+
+        return _availableBookIndex - 1;
+    }
+
+    public int CloseInstrument(uint pos, out ReadOnlySpan<MatcherEvent> events)
+    {
+        _count = 0;
+        
+        events = new ReadOnlySpan<MatcherEvent>();
+        if (pos >= _availableBookIndex) return -1;
+
+        var book = _books[pos];
+        var collectBidsRes = book.CollectDay(_dayBuffer, book.Bids);
+        var collectAsksRes = book.CollectDay(_dayBuffer, book.Asks, collectBidsRes);
+
+        for (var i = 0; i < collectAsksRes; i++)
+        {
+            var slot = _dayBuffer[i];
+            var orderId = _pool.Get(slot).OrderId;
+            CancelResting(book, slot);
+            Emit(MatcherEvent.Expired(orderId));
+        }
+
+        events = _events.AsSpan(0, _count);
+
+        _closedBooks[pos] = 1;
+        return 0;
+    }
+
+    public int OpenInstrument(uint pos)
+    {
+        if (pos >= _availableBookIndex) return -1;
+
+        _closedBooks[pos] = 0;
+        return 0;
+    }
+
     private void Emit(in MatcherEvent evt)
     {
         _events[_count++] = evt;
     }
 
-    private void CancelResting(OrderBook book, int slot, Reason reason)
+    private void CancelResting(OrderBook book, int slot)
     {
         var orderId = _pool.Get(slot).OrderId;
         book.Unlink(slot);
         if (_indexOrder.Remove(orderId) == -1) FailFast.Fatal("Corrupted state in matcher during cancellation");
         _pool.Return(ref slot);
-        Emit(MatcherEvent.Canceled(orderId, reason));
     }
 }
 

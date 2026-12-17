@@ -691,6 +691,277 @@ public class MatchingEngineTests
         Assert.Equal([(100L, 5, own.OrderId)], Asks(engine, stock: 1));
     }
 
+    [Fact]
+    public void AddInstrument_ReturnsNextFreeIndex()
+    {
+        var engine = CreateEngine();
+
+        Assert.Equal(2, engine.AddInstrument(10));
+        Assert.Equal(3, engine.AddInstrument(10));
+    }
+
+    [Fact]
+    public void AddInstrument_NewInstrumentAcceptsAndMatchesOrders()
+    {
+        var engine = CreateEngine();
+        var idx = engine.AddInstrument(10);
+        var sell = Limit(OrderSide.Sell, 100, 5, stock: idx);
+        var buy = Limit(OrderSide.Buy, 100, 5, stock: idx);
+
+        Assert.Equal([MatcherEvent.Accepted(sell.OrderId)], Run(engine, sell));
+        Assert.Equal(
+            [MatcherEvent.Accepted(buy.OrderId), MatcherEvent.Filled(buy.OrderId, sell.OrderId, 100, 5, 0)],
+            Run(engine, buy));
+    }
+
+    [Fact]
+    public void CloseInstrument_PlaceRejectsTradingClosed()
+    {
+        var engine = CreateEngine();
+        var cmd = Limit(OrderSide.Buy, 100, 5);
+
+        Assert.Equal(0, engine.CloseInstrument(0, out _));
+        Assert.Equal([MatcherEvent.Rejected(cmd.OrderId, Reason.TradingClosed)], Run(engine, cmd));
+    }
+
+    [Fact]
+    public void CloseInstrument_CancelStillAllowed()
+    {
+        var engine = CreateEngine();
+        var a = Seed(engine, OrderSide.Buy, 99, 5);
+        Assert.Equal(0, engine.CloseInstrument(0, out _));
+
+        Assert.Equal([MatcherEvent.Canceled(a.OrderId, Reason.UserRequested)], Run(engine, Cancel(a.OrderId)));
+    }
+
+    [Fact]
+    public void CloseInstrument_GtcOrders_StayInBook()
+    {
+        var engine = CreateEngine();
+        var a = Seed(engine, OrderSide.Sell, 100, 5);
+        var b = Seed(engine, OrderSide.Sell, 101, 3);
+        Assert.Equal(0, engine.CloseInstrument(0, out _));
+
+        Assert.Equal([MatcherEvent.Canceled(a.OrderId, Reason.UserRequested)], Run(engine, Cancel(a.OrderId)));
+        Assert.Equal([MatcherEvent.Canceled(b.OrderId, Reason.UserRequested)], Run(engine, Cancel(b.OrderId)));
+    }
+
+    [Fact]
+    public void CloseInstrument_OtherInstrumentKeepsTrading()
+    {
+        var engine = CreateEngine();
+        Assert.Equal(0, engine.CloseInstrument(0, out _));
+        var sell = Limit(OrderSide.Sell, 100, 5, stock: 1);
+
+        Assert.Equal([MatcherEvent.Accepted(sell.OrderId)], Run(engine, sell));
+        Assert.Equal([(100L, 5, sell.OrderId)], Asks(engine, stock: 1));
+    }
+
+    [Fact]
+    public void CloseInstrument_IndexNotYetAdded_DoesNotAffectLaterAdd()
+    {
+        var engine = CreateEngine();
+
+        Assert.Equal(-1, engine.CloseInstrument(2, out _));
+        Assert.Equal(2, engine.AddInstrument(10));
+        var buy = Limit(OrderSide.Buy, 100, 5, stock: 2);
+        Assert.Equal([MatcherEvent.Accepted(buy.OrderId)], Run(engine, buy));
+    }
+
+    [Fact]
+    public void CloseInstrument_IndexOutOfRange_ReturnsMinusOne()
+    {
+        var engine = CreateEngine();
+
+        Assert.Equal(-1, engine.CloseInstrument(1000, out _));
+        Assert.Equal(-1, engine.CloseInstrument(uint.MaxValue, out _));
+        var buy = Limit(OrderSide.Buy, 100, 5);
+        Assert.Equal([MatcherEvent.Accepted(buy.OrderId)], Run(engine, buy));
+    }
+
+    [Fact]
+    public void CloseInstrument_UnknownIndex_EmitsNothing()
+    {
+        var engine = CreateEngine();
+
+        Assert.Equal(-1, engine.CloseInstrument(1000, out var events));
+        Assert.Equal(0, events.Length);
+    }
+
+    [Fact]
+    public void CloseInstrument_EmptyBook_EmitsNothing()
+    {
+        Assert.Empty(Close(CreateEngine()));
+    }
+
+    [Fact]
+    public void CloseInstrument_OnlyGtcOrders_EmitsNothing()
+    {
+        var engine = CreateEngine();
+        Seed(engine, OrderSide.Buy, 99, 5);
+        Seed(engine, OrderSide.Sell, 101, 5);
+
+        Assert.Empty(Close(engine));
+    }
+
+    [Fact]
+    public void CloseInstrument_DayOrders_ExpiresBidsThenAsksBestPriceFirst()
+    {
+        var engine = CreateEngine();
+        var ask102 = Seed(engine, OrderSide.Sell, 102, 5, tif: TimeInForce.Day);
+        var bid98 = Seed(engine, OrderSide.Buy, 98, 5, tif: TimeInForce.Day);
+        var ask101 = Seed(engine, OrderSide.Sell, 101, 5, tif: TimeInForce.Day);
+        var bid99 = Seed(engine, OrderSide.Buy, 99, 5, tif: TimeInForce.Day);
+
+        Assert.Equal(
+            [MatcherEvent.Expired(bid99.OrderId), MatcherEvent.Expired(bid98.OrderId),
+             MatcherEvent.Expired(ask101.OrderId), MatcherEvent.Expired(ask102.OrderId)], Close(engine));
+        Open(engine);
+        Assert.Empty(Bids(engine));
+        Assert.Empty(Asks(engine));
+    }
+
+    [Fact]
+    public void CloseInstrument_SameLevelDayOrders_ExpiresInQueueOrder()
+    {
+        var engine = CreateEngine();
+        var a = Seed(engine, OrderSide.Sell, 100, 5, tif: TimeInForce.Day);
+        var b = Seed(engine, OrderSide.Sell, 100, 3, tif: TimeInForce.Day);
+        var c = Seed(engine, OrderSide.Sell, 100, 2, tif: TimeInForce.Day);
+
+        Assert.Equal(
+            [MatcherEvent.Expired(a.OrderId), MatcherEvent.Expired(b.OrderId), MatcherEvent.Expired(c.OrderId)],
+            Close(engine));
+    }
+
+    [Fact]
+    public void CloseInstrument_MixedQueue_KeepsGtcLinkedInTimeOrder()
+    {
+        var engine = CreateEngine();
+        var d1 = Seed(engine, OrderSide.Sell, 100, 5, tif: TimeInForce.Day);
+        var g1 = Seed(engine, OrderSide.Sell, 100, 4);
+        var d2 = Seed(engine, OrderSide.Sell, 100, 3, tif: TimeInForce.Day);
+        var g2 = Seed(engine, OrderSide.Sell, 100, 2);
+
+        Assert.Equal([MatcherEvent.Expired(d1.OrderId), MatcherEvent.Expired(d2.OrderId)], Close(engine));
+        Open(engine);
+        Assert.Equal([(100L, 4, g1.OrderId), (100L, 2, g2.OrderId)], Asks(engine));
+    }
+
+    [Fact]
+    public void CloseInstrument_AdjacentDayOnlyLevels_RemovesEachAndKeepsGtcLevel()
+    {
+        var engine = CreateEngine();
+        var d100 = Seed(engine, OrderSide.Buy, 100, 5, tif: TimeInForce.Day);
+        var d99 = Seed(engine, OrderSide.Buy, 99, 5, tif: TimeInForce.Day);
+        var g98 = Seed(engine, OrderSide.Buy, 98, 5);
+        var d97 = Seed(engine, OrderSide.Buy, 97, 5, tif: TimeInForce.Day);
+
+        Assert.Equal(
+            [MatcherEvent.Expired(d100.OrderId), MatcherEvent.Expired(d99.OrderId), MatcherEvent.Expired(d97.OrderId)],
+            Close(engine));
+        Open(engine);
+        Assert.Equal([(98L, 5, g98.OrderId)], Bids(engine));
+    }
+
+    [Fact]
+    public void CloseInstrument_PartiallyFilledDayOrder_Expires()
+    {
+        var engine = CreateEngine();
+        var a = Seed(engine, OrderSide.Sell, 100, 10, tif: TimeInForce.Day);
+        var taker = Limit(OrderSide.Buy, 100, 4);
+        Assert.Equal(
+            [MatcherEvent.Accepted(taker.OrderId), MatcherEvent.Filled(taker.OrderId, a.OrderId, 100, 4, 0)],
+            Run(engine, taker));
+
+        Assert.Equal([MatcherEvent.Expired(a.OrderId)], Close(engine));
+    }
+
+    [Fact]
+    public void CloseInstrument_ExpiredOrder_CancelRejectsNotFound()
+    {
+        var engine = CreateEngine();
+        var a = Seed(engine, OrderSide.Buy, 99, 5, tif: TimeInForce.Day);
+        Close(engine);
+
+        Assert.Equal([MatcherEvent.CancelRejected(a.OrderId, Reason.NotFound)], Run(engine, Cancel(a.OrderId)));
+    }
+
+    [Fact]
+    public void CloseInstrument_ExpiredOrder_SameIdAcceptedAgain()
+    {
+        var engine = CreateEngine();
+        var a = Seed(engine, OrderSide.Buy, 99, 5, tif: TimeInForce.Day);
+        Close(engine);
+        Open(engine);
+        var again = Limit(OrderSide.Buy, 99, 5, id: a.OrderId);
+
+        Assert.Equal([MatcherEvent.Accepted(a.OrderId)], Run(engine, again));
+    }
+
+    [Fact]
+    public void CloseInstrument_DayOrders_FreesSlots()
+    {
+        var engine = CreateEngine(poolCapacity: 2);
+        Seed(engine, OrderSide.Buy, 99, 5, tif: TimeInForce.Day);
+        Seed(engine, OrderSide.Sell, 101, 5, tif: TimeInForce.Day);
+        Close(engine);
+        Open(engine);
+
+        Seed(engine, OrderSide.Buy, 98, 5);
+        Seed(engine, OrderSide.Sell, 102, 5);
+    }
+
+    [Fact]
+    public void CloseInstrument_Twice_SecondEmitsNothing()
+    {
+        var engine = CreateEngine();
+        var a = Seed(engine, OrderSide.Buy, 99, 5, tif: TimeInForce.Day);
+        var g = Seed(engine, OrderSide.Buy, 98, 5);
+
+        Assert.Equal([MatcherEvent.Expired(a.OrderId)], Close(engine));
+        Assert.Empty(Close(engine));
+        Open(engine);
+        Assert.Equal([(98L, 5, g.OrderId)], Bids(engine));
+    }
+
+    [Fact]
+    public void CloseInstrument_DayOrderOfOtherInstrument_StaysInBook()
+    {
+        var engine = CreateEngine();
+        var other = Limit(OrderSide.Sell, 100, 5, TimeInForce.Day, stock: 1);
+        Assert.Equal([MatcherEvent.Accepted(other.OrderId)], Run(engine, other));
+
+        Assert.Empty(Close(engine));
+        Assert.Equal([(100L, 5, other.OrderId)], Asks(engine, stock: 1));
+    }
+
+    [Fact]
+    public void OpenInstrument_AfterClose_AcceptsPlace()
+    {
+        var engine = CreateEngine();
+        Close(engine);
+        Open(engine);
+        var buy = Limit(OrderSide.Buy, 100, 5);
+
+        Assert.Equal([MatcherEvent.Accepted(buy.OrderId)], Run(engine, buy));
+    }
+
+    [Fact]
+    public void OpenInstrument_IndexNotYetAdded_ReturnsMinusOne()
+    {
+        Assert.Equal(-1, CreateEngine().OpenInstrument(2));
+    }
+
+    private static MatcherEvent[] Close(MatchingEngine engine, uint stock = 0)
+    {
+        Assert.Equal(0, engine.CloseInstrument(stock, out var events));
+        return events.ToArray();
+    }
+
+    private static void Open(MatchingEngine engine, uint stock = 0) =>
+        Assert.Equal(0, engine.OpenInstrument(stock));
+
     private static MatchingEngine CreateEngine(int poolCapacity = 100, int maxLevels = 100) =>
         new MatchingEngine(poolCapacity: poolCapacity, maxLevels: maxLevels, maxInstruments: MaxInstruments);
 
@@ -718,9 +989,9 @@ public class MatchingEngineTests
         engine.Process(cmd).ToArray();
 
     private static IncomingEvent Seed(MatchingEngine engine, OrderSide side, long price, int quantity,
-        Guid? user = null)
+        Guid? user = null, TimeInForce tif = TimeInForce.Gtc)
     {
-        var cmd = Limit(side, price, quantity, user: user);
+        var cmd = Limit(side, price, quantity, tif, user: user);
         Assert.Equal([MatcherEvent.Accepted(cmd.OrderId)], Run(engine, cmd));
         return cmd;
     }
