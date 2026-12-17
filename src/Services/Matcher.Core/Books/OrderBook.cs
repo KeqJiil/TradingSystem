@@ -1,13 +1,48 @@
+using System.Runtime.InteropServices;
 using Matcher.Core.Enums;
 
 namespace Matcher.Core.Books;
 
-internal sealed class OrderBook(OrderPool pool, int maxLevels)
+internal sealed class OrderBook(OrderPool pool, int maxLevelsInput)
 {
-    public BookSide Bids { get; } = new(false, maxLevels);
-    public BookSide Asks { get; } = new(true, maxLevels);
+    public int MaxLevels { get; private set; } = maxLevelsInput;
+    public BookSide Bids { get; } = new(false, maxLevelsInput);
+    public BookSide Asks { get; } = new(true, maxLevelsInput);
 
-    public int Fill(OrderSide side, long limitPrice, int maxQuantity, out Guid counterOrderId, out long price, out int oldHeadIdx)
+    public int SnapshotSize => 4 + Bids.SnapshotSize + Asks.SnapshotSize;
+
+    public int WriteTo(Span<byte> destination)
+    {
+        var written = 4;
+        MemoryMarshal.Write(destination, maxLevelsInput);
+        written += Bids.WriteTo(destination[written..]);
+        written += Asks.WriteTo(destination[written..]);
+        return written;
+    }
+
+    public Errors ReadFrom(ReadOnlySpan<byte> source, out int read)
+    {
+        read = 0;
+        if (source.Length < 4) return Errors.InvalidOperation;
+
+        var red = 4;
+        var maxLevels = MemoryMarshal.Read<int>(source);
+        if (maxLevels != MaxLevels) return Errors.InvalidOperation;
+
+        var bidsRes = Bids.ReadFrom(source[red..], out var bidsRead);
+        red += bidsRead;
+
+        var asksRes = Asks.ReadFrom(source[red..], out var asksRead);
+        red += asksRead;
+
+        if (bidsRes != Errors.None || asksRes != Errors.None) return Errors.InvalidOperation;
+
+        read = red;
+        return Errors.None;
+    }
+
+    public int Fill(OrderSide side, long limitPrice, int maxQuantity, out Guid counterOrderId, out long price,
+        out int oldHeadIdx)
     {
         var bookSide = side == OrderSide.Buy ? Asks : Bids;
 
@@ -52,10 +87,7 @@ internal sealed class OrderBook(OrderPool pool, int maxLevels)
         var priceLevel = new PriceLevel(order.Price, 0, -1, -1);
         var result = side.AddLevel(in priceLevel, out var idx);
 
-        if (result != Errors.None)
-        {
-            return result;
-        }
+        if (result != Errors.None) return result;
 
         ref var level = ref side[idx];
         Enqueue(ref level, slot);
@@ -71,9 +103,9 @@ internal sealed class OrderBook(OrderPool pool, int maxLevels)
 
         var res = side.FindLevel(order.Price, out var idx);
         if (res != Errors.None) FailFast.Fatal("Unreachable area due to causal dependencies!");
-        
+
         ref var level = ref side[idx];
-        
+
         var prev = order.Prev;
         var next = order.Next;
 
@@ -82,7 +114,7 @@ internal sealed class OrderBook(OrderPool pool, int maxLevels)
 
         if (next != -1) pool.Get(next).Prev = prev;
         else level.Tail = prev;
-        
+
         level.Quantity -= order.Remaining;
         if (level.Head == -1) side.RemoveLevel(idx);
         return Errors.None;
@@ -91,7 +123,7 @@ internal sealed class OrderBook(OrderPool pool, int maxLevels)
     public bool CanFill(OrderSide takerSide, long limitPrice, int quantity, Guid userId)
     {
         var bookSide = takerSide == OrderSide.Buy ? Asks : Bids;
-        var totalQuantity = 0;
+        var totalQuantity = 0L;
 
         for (var i = bookSide.Count - 1; i >= 0; i--)
         {
@@ -132,10 +164,7 @@ internal sealed class OrderBook(OrderPool pool, int maxLevels)
             while (slot != -1)
             {
                 ref readonly var item = ref pool.Get(slot);
-                if (item.Tif == TimeInForce.Day)
-                {
-                    slots[count++] = slot;
-                }
+                if (item.Tif == TimeInForce.Day) slots[count++] = slot;
 
                 slot = item.Next;
             }

@@ -27,12 +27,17 @@ internal sealed class BookSide(bool asks, int maxLevels = 10_000)
     public Errors ReadFrom(ReadOnlySpan<byte> source, out int read)
     {
         read = 0;
+        if (source.Length < 4) return Errors.InvalidOperation;
+
         var count = MemoryMarshal.Read<int>(source);
-        if (count < 0 || count > _maxLevels || source.Length < 4 + count * Unsafe.SizeOf<PriceLevel>()) return Errors.InvalidOperation;
+        if (count < 0 || count > _maxLevels || source.Length < 4 + count * Unsafe.SizeOf<PriceLevel>())
+            return Errors.InvalidOperation;
         _count = count;
+
         var levels = MemoryMarshal.Cast<byte, PriceLevel>(source.Slice(4, count * Unsafe.SizeOf<PriceLevel>()));
         levels.CopyTo(_levels);
         read = 4 + count * Unsafe.SizeOf<PriceLevel>();
+
         return Errors.None;
     }
 
