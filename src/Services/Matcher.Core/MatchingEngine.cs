@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Matcher.Core.Books;
 using Matcher.Core.Commands;
 using Matcher.Core.Enums;
@@ -17,20 +19,25 @@ public sealed class MatchingEngine
     private int _availableBookIndex;
     private readonly IndexOrder _indexOrder;
     private readonly int[] _dayBuffer;
+    private readonly int _poolCapacity;
 
     public MatchingEngine(int poolCapacity = 10000, int maxLevels = 10000, int maxInstruments = 100,
-        int[]? maxLevelsByStock = null)
+        int[]? maxLevelsByStock = null) : this(poolCapacity, maxInstruments + 10)
     {
-        _events = new MatcherEvent[poolCapacity + 2];
-        _pool = new OrderPool(poolCapacity);
-        _books = new OrderBook[maxInstruments +
-                               10]; // if new stock is added during runtime we will have extra space for it
-        _dayBuffer = new int[poolCapacity];
         _availableBookIndex = maxInstruments;
-        _indexOrder = new IndexOrder(poolCapacity);
-        _closedBooks = new byte[_books.Length];
         for (var i = 0; i < maxInstruments; i++)
             _books[i] = new OrderBook(_pool, maxLevelsByStock is not null ? maxLevelsByStock[i] : maxLevels);
+    }
+
+    private MatchingEngine(int poolCapacity, int bookSlots)
+    {
+        _poolCapacity = poolCapacity;
+        _events = new MatcherEvent[poolCapacity + 2];
+        _pool = new OrderPool(poolCapacity);
+        _books = new OrderBook[bookSlots];
+        _closedBooks = new byte[bookSlots];
+        _dayBuffer = new int[poolCapacity];
+        _indexOrder = new IndexOrder(poolCapacity);
     }
 
     public ReadOnlySpan<MatcherEvent> Process(in IncomingEvent cmd)
@@ -208,7 +215,7 @@ public sealed class MatchingEngine
     public int CloseInstrument(uint pos, out ReadOnlySpan<MatcherEvent> events)
     {
         _count = 0;
-        
+
         events = new ReadOnlySpan<MatcherEvent>();
         if (pos >= _availableBookIndex) return -1;
 
@@ -236,6 +243,85 @@ public sealed class MatchingEngine
 
         _closedBooks[pos] = 0;
         return 0;
+    }
+
+    public int SnapshotSize =>
+        16
+        + _closedBooks.Length
+        + _pool.SnapshotSize
+        + _indexOrder.SnapshotSize
+        + 12 * _books.Length
+        + Unsafe.SizeOf<PriceLevel>() * _poolCapacity;
+
+    public int GetSnapshot(Span<byte> span)
+    {
+        MemoryMarshal.Write(span, _poolCapacity);
+        MemoryMarshal.Write(span[4..], _books.Length);
+        MemoryMarshal.Write(span[8..], _availableBookIndex);
+
+        var written = 12;
+
+        var bytes = MemoryMarshal.AsBytes(_closedBooks.AsSpan());
+        bytes.CopyTo(span[written..]);
+        written += bytes.Length;
+
+        for (var i = 0; i < _availableBookIndex; i++) written += _books[i].WriteTo(span[written..]);
+
+        written += _indexOrder.WriteTo(span[written..]);
+        written += _pool.WriteTo(span[written..]);
+
+        return written;
+    }
+
+    public static Errors Restore(ReadOnlySpan<byte> snapshot, out MatchingEngine? engine)
+    {
+        engine = null;
+        
+        if (snapshot.Length < 12) return Errors.InvalidOperation;
+        
+        var poolCapacity = MemoryMarshal.Read<int>(snapshot);
+        var bookLen = MemoryMarshal.Read<int>(snapshot[4..]);
+        var availableIndex = MemoryMarshal.Read<int>(snapshot[8..]);
+
+        var red = 12;
+
+        if (poolCapacity <= 0 || availableIndex < 0 || availableIndex > bookLen || bookLen > snapshot.Length - red)
+            return Errors.InvalidOperation;
+        
+        var restored = new MatchingEngine(poolCapacity, bookLen);
+
+        snapshot.Slice(red, bookLen).CopyTo(restored._closedBooks);
+        red += bookLen;
+
+        for (var i = 0; i < availableIndex; i++)
+        {
+            if (snapshot.Length < red + 4) return Errors.InvalidOperation;
+            var maxLevels = MemoryMarshal.Read<int>(snapshot[red..]);
+            if (maxLevels < 0) return Errors.InvalidOperation;
+
+            var book = new OrderBook(restored._pool, maxLevels);
+            if (book.ReadFrom(snapshot[red..], out var bookRead) != Errors.None) return Errors.InvalidOperation;
+            red += bookRead;
+
+            restored._books[i] = book;
+        }
+        
+        if (restored._indexOrder.ReadFrom(snapshot[red..], out var indexRead) != Errors.None)
+            return Errors.InvalidOperation;
+        red += indexRead;
+        
+        if (restored._pool.ReadFrom(snapshot[red..], out var poolRead) != Errors.None)
+            return Errors.InvalidOperation;
+        red += poolRead;
+
+        if (red != snapshot.Length) return Errors.InvalidOperation;
+
+        restored._availableBookIndex = availableIndex;
+        engine = restored;
+        return Errors.None;
+
+        engine = restored;
+        return Errors.None;
     }
 
     private void Emit(in MatcherEvent evt)

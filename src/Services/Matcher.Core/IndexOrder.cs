@@ -135,11 +135,11 @@ internal sealed class IndexOrder
     private void MoveTail(uint @for)
     {
         var write = @for++;
-        
+
         while (true)
         {
             if (@for >= _entries.Length) @for &= _mask;
-            
+
             if (_entries[@for].Slot == -1) break;
             var hashcode = _entries[@for].Key.GetHashCode();
             if (!InsideRange((uint)hashcode & _mask, @for, write))
@@ -158,7 +158,7 @@ internal sealed class IndexOrder
 
     private bool InsideRange(uint home, uint current, uint write)
     {
-        if (home <= current) return write >= home && write < current; 
+        if (home <= current) return write >= home && write < current;
         return write >= home || write < current;
     }
 
@@ -168,7 +168,7 @@ internal sealed class IndexOrder
     {
         MemoryMarshal.Write(destination, _count);
         MemoryMarshal.Write(destination[4..], _maxCapacity);
-        
+
         var bytes = MemoryMarshal.AsBytes(_entries.AsSpan());
         bytes.CopyTo(destination[8..]);
         return bytes.Length + 8;
@@ -178,19 +178,20 @@ internal sealed class IndexOrder
     {
         read = 0;
         if (source.Length < 8) return Errors.InvalidOperation;
-        
+
         var count = MemoryMarshal.Read<int>(source);
         var maxCapacity = MemoryMarshal.Read<int>(source[4..]);
         if (maxCapacity != _maxCapacity || count < 0 || count > _maxCapacity) return Errors.InvalidOperation;
 
         var entries = MemoryMarshal.AsBytes(_entries.AsSpan());
         if (source.Length < 8 + entries.Length) return Errors.InvalidOperation;
-        
+
         source.Slice(8, entries.Length).CopyTo(entries);
 
         var occupied = 0;
         foreach (ref readonly var entry in _entries.AsSpan())
-            if (entry.Slot != -1) occupied++;
+            if (entry.Slot != -1)
+                occupied++;
         if (occupied != count) return Errors.InvalidOperation;
 
         _count = count;
@@ -198,7 +199,7 @@ internal sealed class IndexOrder
         return Errors.None;
     }
 
-    private struct Entry()
+    internal struct Entry()
     {
         public Guid Key;
         public int Slot = -1;
