@@ -169,4 +169,94 @@ public class OrderPoolTests
         Assert.Equal(63, reusedSlot);
         Assert.True(orderPool.IsInUse(63));
     }
+
+    [Fact]
+    public void ReadFrom_AfterReturns_KeepsOrdersAndSlotOrder()
+    {
+        var orderPool = CreateFullPool();
+        foreach (var slot in new[] { 3, 69, 64 })
+        {
+            var slotToReturn = slot;
+            orderPool.Return(ref slotToReturn);
+        }
+        var snapshot = Snapshot(orderPool);
+
+        var restored = new OrderPool(SnapshotCapacity);
+        var res = restored.ReadFrom(snapshot, out var read);
+
+        Assert.Equal(Errors.None, res);
+        Assert.Equal(snapshot.Length, read);
+        Assert.Equal(snapshot, Snapshot(restored));
+        for (var slot = 0; slot < SnapshotCapacity; slot++)
+        {
+            Assert.Equal(orderPool.IsInUse(slot), restored.IsInUse(slot));
+            Assert.Equal(orderPool.Get(slot), restored.Get(slot));
+        }
+
+        var order = CreateOrder();
+        Assert.Equal([64, 69, 3, -1],
+            [restored.Rent(order), restored.Rent(order), restored.Rent(order), restored.Rent(order)]);
+    }
+
+    [Fact]
+    public void ReadFrom_PartlyFilledPool_RentsNextNewSlot()
+    {
+        var orderPool = new OrderPool(SnapshotCapacity);
+        orderPool.Rent(CreateOrder());
+        var slotToReturn = orderPool.Rent(CreateOrder());
+        orderPool.Return(ref slotToReturn);
+
+        var restored = new OrderPool(SnapshotCapacity);
+        restored.ReadFrom(Snapshot(orderPool), out _);
+
+        Assert.Equal(2, restored.Rent(CreateOrder()));
+    }
+
+    [Theory]
+    [InlineData(SnapshotCapacity - 1)]
+    [InlineData(SnapshotCapacity + 1)]
+    public void ReadFrom_DifferentCapacity_ReturnsError(int capacity)
+    {
+        var snapshot = Snapshot(new OrderPool(SnapshotCapacity));
+
+        var res = new OrderPool(capacity).ReadFrom(snapshot, out _);
+
+        Assert.Equal(Errors.InvalidOperation, res);
+    }
+
+    [Fact]
+    public void ReadFrom_Truncated_ReturnsError()
+    {
+        var orderPool = CreateFullPool();
+        var slotToReturn = 5;
+        orderPool.Return(ref slotToReturn);
+        var snapshot = Snapshot(orderPool);
+
+        for (var length = 0; length < snapshot.Length; length++)
+        {
+            var res = new OrderPool(SnapshotCapacity).ReadFrom(snapshot.AsSpan(0, length), out _);
+
+            Assert.Equal(Errors.InvalidOperation, res);
+        }
+    }
+
+    private const int SnapshotCapacity = 70;
+
+    private static OrderPool CreateFullPool()
+    {
+        var orderPool = new OrderPool(SnapshotCapacity);
+        for (var i = 0; i < SnapshotCapacity; i++)
+            orderPool.Rent(CreateOrder());
+        return orderPool;
+    }
+
+    private static RestingOrder CreateOrder() =>
+        new(Guid.NewGuid(), Guid.NewGuid(), 100, 10, OrderSide.Buy, 0, TimeInForce.Gtc);
+
+    private static byte[] Snapshot(OrderPool orderPool)
+    {
+        var buffer = new byte[orderPool.SnapshotSize];
+        var written = orderPool.WriteTo(buffer);
+        return buffer[..written];
+    }
 }

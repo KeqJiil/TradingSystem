@@ -66,7 +66,7 @@ public class MatchingEngineDeterminismTests
         return result;
     }
 
-    private static IncomingEvent[] Generate(int count)
+    internal static IncomingEvent[] Generate(int count)
     {
         var rnd = new Random(42);
         var users = new Guid[5];

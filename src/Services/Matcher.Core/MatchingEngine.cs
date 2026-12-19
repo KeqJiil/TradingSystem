@@ -319,9 +319,6 @@ public sealed class MatchingEngine
         restored._availableBookIndex = availableIndex;
         engine = restored;
         return Errors.None;
-
-        engine = restored;
-        return Errors.None;
     }
 
     private void Emit(in MatcherEvent evt)

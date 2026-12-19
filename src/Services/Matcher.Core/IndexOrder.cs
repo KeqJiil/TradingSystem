@@ -199,7 +199,7 @@ internal sealed class IndexOrder
         return Errors.None;
     }
 
-    internal struct Entry()
+    private struct Entry()
     {
         public Guid Key;
         public int Slot = -1;
