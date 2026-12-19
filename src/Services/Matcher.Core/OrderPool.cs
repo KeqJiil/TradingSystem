@@ -1,3 +1,6 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Matcher.Core.Enums;
 using Matcher.Core.Books;
 
 namespace Matcher.Core;
@@ -70,10 +73,92 @@ internal sealed class OrderPool(int poolCapacity = 1000)
         return slot >= 0 && slot < _count && (_bitmask[shift] ^ (_bitmask[shift] | (1UL << bit))) == 0;
     }
 
+    public int SnapshotSize => 8 + Unsafe.SizeOf<RestingOrder>() * _capacity +
+                               Unsafe.SizeOf<ulong>() * (poolCapacity + 63) / 64 + _freeList.SizeOf;
+
+    public int WriteTo(Span<byte> destination)
+    {
+        var written = 0;
+        
+        MemoryMarshal.Write(destination, _count);
+        written += 4;
+        
+        MemoryMarshal.Write(destination[written..], _capacity);
+        written += 4;
+
+        var bytes = MemoryMarshal.AsBytes(_orders.AsSpan(0, _count));
+        bytes.CopyTo(destination[written..]);
+        written += Unsafe.SizeOf<RestingOrder>() * _count;
+
+        var bytesBitmask = MemoryMarshal.AsBytes(_bitmask);
+        bytesBitmask.CopyTo(destination[written..]);
+        written += bytesBitmask.Length;
+
+        written += _freeList.WriteTo(destination[written..]);
+        
+        return written;
+    }
+
+    public Errors ReadFrom(ReadOnlySpan<byte> source, out int read)
+    {
+        read = 0;
+        if (source.Length < 8) return Errors.InvalidOperation;
+
+
+        var count = MemoryMarshal.Read<int>(source);
+        var capacity = MemoryMarshal.Read<int>(source[4..]);
+        if (capacity != _capacity || count < 0 || count > _capacity) return Errors.InvalidOperation;
+        
+        var red = 8;
+        var orders = MemoryMarshal.AsBytes(_orders.AsSpan(0, count));
+        var bitmask = MemoryMarshal.AsBytes(_bitmask.AsSpan());
+        if (source.Length < red + orders.Length + bitmask.Length) return Errors.InvalidOperation;
+
+        source.Slice(red, orders.Length).CopyTo(orders);
+        red += orders.Length;
+
+        source.Slice(red, bitmask.Length).CopyTo(bitmask);
+        red += bitmask.Length;
+
+        var result = _freeList.ReadFrom(source[red..], out var freeRead);
+        if (result != Errors.None || _freeList.Offset > count) return Errors.InvalidOperation;
+        red += freeRead;
+
+        _count = count;
+        read = red;
+        return Errors.None;
+    }
+
     private struct FreeList(int capacity)
     {
         public int Offset = 0;
         private readonly int[] _freeList = new int[capacity];
+
+        public int SizeOf => 4 + sizeof(int) * _freeList.Length;
+
+        public int WriteTo(Span<byte> destination)
+        {
+            MemoryMarshal.Write(destination, in Offset);
+            var bytes = MemoryMarshal.AsBytes(_freeList.AsSpan(0, Offset));
+            bytes.CopyTo(destination[4..]);
+            return 4 + bytes.Length;
+        }
+
+        public Errors ReadFrom(ReadOnlySpan<byte> source, out int read)
+        {
+            read = 0;
+            if (source.Length < 4) return Errors.InvalidOperation;
+
+            var offset = MemoryMarshal.Read<int>(source);
+            if (offset < 0 || offset > _freeList.Length || source.Length < 4 + offset * sizeof(int))
+                return Errors.InvalidOperation;
+
+            var bytes = MemoryMarshal.AsBytes(_freeList.AsSpan(0, offset));
+            source.Slice(4, bytes.Length).CopyTo(bytes);
+            Offset = offset;
+            read = 4 + bytes.Length;
+            return Errors.None;
+        }
 
         public void Add(int index)
         {

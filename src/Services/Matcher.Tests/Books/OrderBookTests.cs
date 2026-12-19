@@ -672,6 +672,123 @@ public class OrderBookTests
             slots.Select(s => (pool.Get(s).Remaining, pool.Get(s).Next, pool.Get(s).Prev)).ToArray());
     }
 
+    [Fact]
+    public void CanFill_TotalAboveIntMax_ReturnsTrue()
+    {
+        var pool = new OrderPool();
+        var book = new OrderBook(pool, 10);
+        Rest(pool, book, CreateOrder(price: 100, r: 1_500_000_000, orderSide: OrderSide.Sell));
+        Rest(pool, book, CreateOrder(price: 101, r: 1_500_000_000, orderSide: OrderSide.Sell));
+
+        Assert.True(book.CanFill(OrderSide.Buy, 101, 2_000_000_000, Guid.NewGuid()));
+    }
+
+    [Fact]
+    public void WriteTo_ThenReadFrom_RestoresBothSides()
+    {
+        var pool = new OrderPool();
+        var source = CreateSnapshotBook(pool, bids: [97, 98, 99], asks: [101]);
+        var buffer = new byte[source.SnapshotSize];
+        var written = source.WriteTo(buffer);
+        var target = new OrderBook(pool, 10);
+
+        Assert.Equal(Errors.None, target.ReadFrom(buffer, out var read));
+
+        Assert.Equal(written, read);
+        AssertSameLevels(source, target);
+    }
+
+    [Fact]
+    public void ReadFrom_ExactlyWrittenBytes_Succeeds()
+    {
+        var pool = new OrderPool();
+        var source = CreateSnapshotBook(pool, bids: [98, 99], asks: [101, 102, 103]);
+        var buffer = new byte[source.SnapshotSize];
+        var written = source.WriteTo(buffer);
+        var target = new OrderBook(pool, 10);
+
+        Assert.Equal(Errors.None, target.ReadFrom(buffer.AsSpan(0, written), out var read));
+
+        Assert.Equal(written, read);
+        AssertSameLevels(source, target);
+    }
+
+    [Fact]
+    public void ReadFrom_TwoBooksInOneBuffer_RestoresBoth()
+    {
+        var pool = new OrderPool();
+        var first = CreateSnapshotBook(pool, bids: [97, 98, 99], asks: [101]);
+        var second = CreateSnapshotBook(pool, bids: [50], asks: [60, 61]);
+        var buffer = new byte[first.SnapshotSize + second.SnapshotSize];
+        var firstWritten = first.WriteTo(buffer);
+        var secondWritten = second.WriteTo(buffer.AsSpan(firstWritten));
+        var firstTarget = new OrderBook(pool, 10);
+        var secondTarget = new OrderBook(pool, 10);
+
+        Assert.Equal(Errors.None, firstTarget.ReadFrom(buffer, out var firstRead));
+        Assert.Equal(Errors.None, secondTarget.ReadFrom(buffer.AsSpan(firstRead), out var secondRead));
+
+        Assert.Equal(firstWritten, firstRead);
+        Assert.Equal(secondWritten, secondRead);
+        AssertSameLevels(first, firstTarget);
+        AssertSameLevels(second, secondTarget);
+    }
+
+    [Fact]
+    public void ReadFrom_TruncatedAsks_ReturnsError()
+    {
+        var pool = new OrderPool();
+        var source = CreateSnapshotBook(pool, bids: [99], asks: [101, 102]);
+        var buffer = new byte[source.SnapshotSize];
+        var written = source.WriteTo(buffer);
+        var target = new OrderBook(pool, 10);
+
+        Assert.Equal(Errors.InvalidOperation, target.ReadFrom(buffer.AsSpan(0, written - 1), out var read));
+
+        Assert.Equal(0, read);
+    }
+
+    [Theory]
+    [InlineData(5)]
+    [InlineData(20)]
+    public void ReadFrom_DifferentMaxLevels_ReturnsError(int targetMaxLevels)
+    {
+        var pool = new OrderPool();
+        var source = CreateSnapshotBook(pool, bids: [99], asks: [101, 102]);
+        var target = new OrderBook(pool, targetMaxLevels);
+        var buffer = new byte[Math.Max(source.SnapshotSize, target.SnapshotSize)];
+        source.WriteTo(buffer);
+
+        Assert.Equal(Errors.InvalidOperation, target.ReadFrom(buffer, out var read));
+
+        Assert.Equal(0, read);
+        Assert.Equal(targetMaxLevels, target.MaxLevels);
+        Assert.True(target.Bids.IsEmpty);
+        Assert.True(target.Asks.IsEmpty);
+    }
+
+    private static OrderBook CreateSnapshotBook(OrderPool pool, long[] bids, long[] asks)
+    {
+        var book = new OrderBook(pool, 10);
+        foreach (var price in bids)
+            Rest(pool, book, CreateOrder(price: price, r: 5, orderSide: OrderSide.Buy));
+        foreach (var price in asks)
+            Rest(pool, book, CreateOrder(price: price, r: 7, orderSide: OrderSide.Sell));
+
+        return book;
+    }
+
+    private static void AssertSameLevels(OrderBook expected, OrderBook actual)
+    {
+        Assert.Equal(Levels(expected.Bids), Levels(actual.Bids));
+        Assert.Equal(Levels(expected.Asks), Levels(actual.Asks));
+    }
+
+    private static PriceLevel[] Levels(BookSide side)
+    {
+        return Enumerable.Range(0, side.Count).Select(i => side[i]).ToArray();
+    }
+
     private static (int M, int N, int X, int S) RestBaseAsks(OrderPool pool, OrderBook book, Guid a, Guid b, Guid c)
     {
         var m = Rest(pool, book, CreateOrder(uId: a, price: 100, r: 5, orderSide: OrderSide.Sell));

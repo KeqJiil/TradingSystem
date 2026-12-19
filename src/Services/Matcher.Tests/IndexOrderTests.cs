@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using Matcher.Core;
+using Matcher.Core.Enums;
 using Xunit;
 
 namespace Matcher.Tests;
@@ -306,6 +308,85 @@ public class IndexOrderTests
 
             AssertAllFound(table, expected);
         }
+    }
+
+    [Fact]
+    public void ReadFrom_ChainWrapsAround_RestoresSameTable()
+    {
+        var table = new IndexOrder(Capacity);
+
+        var a = KeyWithHome(6);
+        var b = KeyWithHome(6);
+        var c = KeyWithHome(7);
+        var d = KeyWithHome(6);
+        table.Set(a, 1);
+        table.Set(b, 2);
+        table.Set(c, 3);
+        table.Set(d, 4);
+        table.Remove(a);
+        var snapshot = Snapshot(table);
+
+        var restored = new IndexOrder(Capacity);
+        restored.Set(KeyWithHome(3), 9);
+        var res = restored.ReadFrom(snapshot, out var read);
+
+        Assert.Equal(Errors.None, res);
+        Assert.Equal(snapshot.Length, read);
+        Assert.Equal(snapshot, Snapshot(restored));
+        Assert.Equal(2, restored.Get(b));
+        Assert.Equal(3, restored.Get(c));
+        Assert.Equal(4, restored.Get(d));
+        Assert.Equal(-1, restored.Get(a));
+    }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(8)]
+    public void ReadFrom_DifferentCapacity_ReturnsError(int capacity)
+    {
+        var snapshot = Snapshot(new IndexOrder(Capacity));
+
+        var res = new IndexOrder(capacity).ReadFrom(snapshot, out _);
+
+        Assert.Equal(Errors.InvalidOperation, res);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(5)]
+    public void ReadFrom_WrongCount_ReturnsError(int count)
+    {
+        var table = new IndexOrder(Capacity);
+        table.Set(KeyWithHome(1), 1);
+        table.Set(KeyWithHome(1), 2);
+        var snapshot = Snapshot(table);
+        MemoryMarshal.Write(snapshot, count);
+
+        var res = new IndexOrder(Capacity).ReadFrom(snapshot, out _);
+
+        Assert.Equal(Errors.InvalidOperation, res);
+    }
+
+    [Fact]
+    public void ReadFrom_Truncated_ReturnsError()
+    {
+        var snapshot = Snapshot(new IndexOrder(Capacity));
+
+        for (var length = 0; length < snapshot.Length; length++)
+        {
+            var res = new IndexOrder(Capacity).ReadFrom(snapshot.AsSpan(0, length), out _);
+
+            Assert.Equal(Errors.InvalidOperation, res);
+        }
+    }
+
+    private static byte[] Snapshot(IndexOrder table)
+    {
+        var buffer = new byte[table.SnapshotSize];
+        var written = table.WriteTo(buffer);
+        return buffer[..written];
     }
 
     private static void AssertAllFound(IndexOrder table, Dictionary<Guid, int> expected)
