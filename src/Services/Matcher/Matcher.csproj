@@ -16,4 +16,8 @@
         <ProjectReference Include="..\Matcher.Core\Matcher.Core.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+        <InternalsVisibleTo Include="Matcher.Tests" />
+    </ItemGroup>
+
 </Project>
