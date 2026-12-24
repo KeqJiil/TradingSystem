@@ -24,6 +24,19 @@ internal sealed class FrameWriter(Stream stream, int maxLength)
         return true;
     }
 
+    public bool TryWriteFrame(MessageType type, ReadOnlySpan<byte> body)
+    {
+        if (_position != 4) return false;
+
+        Span<byte> headers = stackalloc byte[12];
+        MemoryMarshal.Write(headers, new FrameHeader(8 + body.Length));
+        MemoryMarshal.Write(headers[4..], new MessageHeader(type, body.Length));
+
+        stream.Write(headers);
+        stream.Write(body);
+        return true;
+    }
+    
     public void Flush()
     {
         MemoryMarshal.Write(_buffer, new FrameHeader(_position - 4));

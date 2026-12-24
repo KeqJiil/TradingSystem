@@ -13,5 +13,6 @@ public enum MessageType
     Ready = 101,
     Events = 102,
     Snapshot = 103,
-    Error = 104
+    Error = 104,
+    InstrumentPosition = 105
 }
