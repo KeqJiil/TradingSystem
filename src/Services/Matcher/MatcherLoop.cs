@@ -50,7 +50,7 @@ internal sealed class MatcherLoop(Stream input, Stream output, int readerMaxLeng
             MessageType.CloseInstrument => ProcessCloseInstrument(message),
             MessageType.OpenInstrument => ProcessOpenInstrument(message),
             MessageType.TakeSnapshot => ProcessTakeSnapshot(message),
-            _ => Fail(ErrorCode.UnexpectedMessage)
+            _ => Fail(ErrorCode.UnknownMessageType)
         };
     }
 
@@ -59,7 +59,7 @@ internal sealed class MatcherLoop(Stream input, Stream output, int readerMaxLeng
         if (!Check()) return false;
 
         var isRead = message.TryReadMany<IncomingEvent>(out var messages);
-        if (!isRead) return Fail(ErrorCode.UnexpectedMessage);
+        if (!isRead) return Fail(ErrorCode.InvalidLength);
 
         foreach (var command in messages)
         {
