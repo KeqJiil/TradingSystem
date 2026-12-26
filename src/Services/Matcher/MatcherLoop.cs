@@ -95,9 +95,9 @@ internal sealed class MatcherLoop(Stream input, Stream output, int readerMaxLeng
     {
         if (!message.TryRead<int>(out var maxCapacity)) return Fail(ErrorCode.InvalidLength);
         if (!Check()) return false;
-        _matchingEngine!.AddInstrument(maxCapacity);
-
-        return true;
+        
+        var position = _matchingEngine!.AddInstrument(maxCapacity);
+        return _writer.TryWrite(MessageType.InstrumentPosition, position) || Fail(ErrorCode.MatcherError);
     }
 
     private bool ProcessCloseInstrument(in Message message)

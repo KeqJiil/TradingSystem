@@ -39,6 +39,8 @@ internal sealed class FrameWriter(Stream stream, int maxLength)
     
     public void Flush()
     {
+        if (_position == 4) return;
+        
         MemoryMarshal.Write(_buffer, new FrameHeader(_position - 4));
         stream.Write(_buffer.AsSpan(0, _position));
         _position = 4;

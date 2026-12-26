@@ -129,6 +129,72 @@ public class MatcherLoopTests
     }
 
     [Fact]
+    public void Run_RestoreFromTakenSnapshot_ContinuesLikeOriginal()
+    {
+        var start = Frame(Message(MessageType.Start, ValidStart));
+        var before = Frame(Message(MessageType.Commands, Order(OrderSide.Buy), Order(OrderSide.Buy)));
+        var after = Frame(Message(MessageType.Commands, Order(OrderSide.Sell), Order(OrderSide.Sell)));
+
+        var (exitCode, original) = Run(start, before, Frame(Message<byte>(MessageType.TakeSnapshot)), after);
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(4, original.Count);
+        var snapshot = Assert.Single(original[2]);
+        Assert.Equal(MessageType.Snapshot, snapshot.Type);
+
+        var (_, restored) = Run(Frame(Message(MessageType.Restore, snapshot.Body)), after);
+
+        Assert.Equal(2, restored.Count);
+        Assert.Equal(MessageType.Ready, Assert.Single(restored[0]).Type);
+        Assert.Contains(Events(original[3]), e => e.EventKind == EventKind.Filled);
+        Assert.Equal(Events(original[3]), Events(restored[1]));
+    }
+
+    [Fact]
+    public void Run_BrokenSnapshot_FailsWithInvalidSnapshot()
+    {
+        AssertFails(ErrorCode.InvalidSnapshot, Frame(Message<byte>(MessageType.Restore, 1, 2, 3)));
+    }
+
+    [Fact]
+    public void Run_RestoreAfterStart_FailsWithUnexpectedMessage()
+    {
+        AssertFails(ErrorCode.UnexpectedMessage,
+            Frame(Message(MessageType.Start, ValidStart)),
+            Frame(Message<byte>(MessageType.Restore, 1, 2, 3)));
+    }
+
+    [Fact]
+    public void Run_TakeSnapshotBeforeStart_FailsWithEngineIsNotCreated()
+    {
+        AssertFails(ErrorCode.EngineIsNotCreated, Frame(Message<byte>(MessageType.TakeSnapshot)));
+    }
+
+    [Fact]
+    public void Run_TakeSnapshotAfterCommandsInSameFrame_FailsWithUnexpectedMessage()
+    {
+        AssertFails(ErrorCode.UnexpectedMessage,
+            Frame(Message(MessageType.Start, ValidStart)),
+            Frame([.. Message(MessageType.Commands, Order(OrderSide.Buy)), .. Message<byte>(MessageType.TakeSnapshot)]));
+    }
+
+    [Fact]
+    public void Run_AddInstrument_RepliesWithPositionThatAcceptsOrders()
+    {
+        var (exitCode, replies) = Run(
+            Frame(Message(MessageType.Start, ValidStart)),
+            Frame(Message(MessageType.AddInstrument, 100)),
+            Frame(Message(MessageType.Commands, Order(OrderSide.Buy, stockIndex: 2))));
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(3, replies.Count);
+        var reply = Assert.Single(replies[1]);
+        Assert.Equal(MessageType.InstrumentPosition, reply.Type);
+        Assert.Equal(2, MemoryMarshal.Read<int>(reply.Body));
+        Assert.Equal(EventKind.Accepted, Assert.Single(Events(replies[2])).EventKind);
+    }
+
+    [Fact]
     public async Task Run_OverSocket_RepliesToEachFrameBeforeNextIsSent()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);

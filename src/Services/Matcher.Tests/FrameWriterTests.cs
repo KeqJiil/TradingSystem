@@ -54,6 +54,16 @@ public class FrameWriterTests
     }
 
     [Fact]
+    public void Flush_NothingWritten_SendsNothing()
+    {
+        var stream = new MemoryStream();
+
+        new FrameWriter(stream, 100).Flush();
+
+        Assert.Equal(0, stream.Length);
+    }
+
+    [Fact]
     public void TryWrite_NoSpaceLeft_ReturnsFalseAndKeepsWrittenMessages()
     {
         var stream = new MemoryStream();
