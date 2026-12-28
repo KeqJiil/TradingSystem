@@ -195,6 +195,62 @@ public class MatcherLoopTests
     }
 
     [Fact]
+    public void Run_CloseInstrumentWithoutDayOrders_RepliesInstrumentClosed()
+    {
+        var (exitCode, replies) = Run(
+            Frame(Message(MessageType.Start, ValidStart)),
+            Frame(Message(MessageType.Commands, Order(OrderSide.Buy))),
+            Frame(Message(MessageType.CloseInstrument, 1u)));
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(3, replies.Count);
+        var reply = Assert.Single(replies[2]);
+        Assert.Equal(MessageType.InstrumentClosed, reply.Type);
+        Assert.Equal(1u, MemoryMarshal.Read<uint>(reply.Body));
+    }
+
+    [Fact]
+    public void Run_CloseInstrumentWithDayOrders_RepliesInstrumentClosedThenExpired()
+    {
+        var gtc = Order(OrderSide.Buy);
+        var day = Order(OrderSide.Buy) with { TimeInForce = TimeInForce.Day };
+
+        var (exitCode, replies) = Run(
+            Frame(Message(MessageType.Start, ValidStart)),
+            Frame(Message(MessageType.Commands, gtc, day)),
+            Frame(Message(MessageType.CloseInstrument, 0u)));
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(3, replies.Count);
+        Assert.Equal(MessageType.InstrumentClosed, replies[2][0].Type);
+        Assert.Equal([MatcherEvent.Expired(day.OrderId)], Events(replies[2][1..]));
+    }
+
+    [Fact]
+    public void Run_CloseUnknownInstrument_FailsWithMatcherCoreError()
+    {
+        AssertFails(ErrorCode.MatcherCoreError,
+            Frame(Message(MessageType.Start, ValidStart)),
+            Frame(Message(MessageType.CloseInstrument, 2u)));
+    }
+
+    [Fact]
+    public void Run_OpenClosedInstrument_AcceptsOrdersAgain()
+    {
+        var (exitCode, replies) = Run(
+            Frame(Message(MessageType.Start, ValidStart)),
+            Frame(Message(MessageType.CloseInstrument, 0u)),
+            Frame(Message(MessageType.Commands, Order(OrderSide.Buy))),
+            Frame(Message(MessageType.OpenInstrument, 0u)),
+            Frame(Message(MessageType.Commands, Order(OrderSide.Buy))));
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(5, replies.Count);
+        Assert.NotEqual(EventKind.Accepted, Assert.Single(Events(replies[2])).EventKind);
+        Assert.Equal(EventKind.Accepted, Assert.Single(Events(replies[4])).EventKind);
+    }
+
+    [Fact]
     public async Task Run_OverSocket_RepliesToEachFrameBeforeNextIsSent()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);

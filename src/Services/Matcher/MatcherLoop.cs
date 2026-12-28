@@ -104,7 +104,9 @@ internal sealed class MatcherLoop(Stream input, Stream output, int readerMaxLeng
     {
         if (!message.TryRead<uint>(out var pos)) return Fail(ErrorCode.InvalidLength);
         if (!Check()) return false;
-        _matchingEngine!.CloseInstrument(pos, out var events);
+        
+        var res = _matchingEngine!.CloseInstrument(pos, out var events);
+        if (res != 0 || !_writer.TryWrite(MessageType.InstrumentClosed, pos)) return Fail(ErrorCode.MatcherCoreError);
 
         return WriteMatcherEvents(events);
     }
@@ -153,8 +155,6 @@ internal sealed class MatcherLoop(Stream input, Stream output, int readerMaxLeng
 
     private bool WriteMatcherEvents(ReadOnlySpan<MatcherEvent> res)
     {
-        if (res.Length == 0) return Fail(ErrorCode.MatcherCoreError);
-            
         foreach (var @event in res)
         {
             var writerRes = _writer.TryWrite(MessageType.Events, @event);

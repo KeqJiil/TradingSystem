@@ -14,5 +14,6 @@ public enum MessageType
     Events = 102,
     Snapshot = 103,
     Error = 104,
-    InstrumentPosition = 105
+    InstrumentPosition = 105,
+    InstrumentClosed = 106
 }
