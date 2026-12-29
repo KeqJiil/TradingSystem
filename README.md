@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/KeqJiil/TradingSystem/actions/workflows/ci.yml/badge.svg)](https://github.com/KeqJiil/TradingSystem/actions/workflows/ci.yml)
 
-A learning and portfolio project: a trading platform built as independent .NET microservices that talk over Kafka. It exists to practise the patterns used in distributed systems in production — transactional outbox/inbox, event sourcing, CQRS with read models, reliable messaging, and (next) a matching engine as a separate process.
+A portfolio project: a trading platform built as independent .NET microservices that talk over Kafka. It implements patterns used in production distributed systems — transactional outbox/inbox, event sourcing, CQRS with read models, reliable messaging, and a zero-allocation matching engine running as its own process.
 
 > The project is under active development. The status below is what actually exists in the repository today.
 
@@ -11,12 +11,12 @@ A learning and portfolio project: a trading platform built as independent .NET m
 | Component | Responsibility | Status |
 |---|---|---|
 | **Stock** | Instruments, metadata, price (event-sourced), hourly and daily OHLC candles | 🟢 Feature-complete (HTTP API) |
-| **Order** | Order lifecycle: placing, cancel requests, fills, expiry; gRPC API | 🟡 Persistence, gRPC + JWT, Kafka consumers and outbox/inbox done; instrument model still on a `Symbol` enum |
-| **Messaging** (shared library) | Kafka producer/consumer host, outbox, inbox, retries, DLQ, cleanup | 🟢 In use by Stock and Order; per-key outbox ordering and metrics in progress |
-| **Contracts** | Schema-first protobuf event and service contracts | 🟢 In use; Order request contracts being reworked |
-| **Matcher** | Order book and matching; the future price source | ⚪ Design in progress |
+| **Order** | Order lifecycle: placing, cancel requests, fills, expiry; gRPC API | 🟡 gRPC + JWT, persistence, messaging, idempotent placement and a local Stock replica done; matcher commands are next |
+| **Messaging** (shared library) | Kafka producer/consumer host, outbox, inbox, retries, DLQ, cleanup | 🟢 In use by Stock and Order |
+| **Contracts** | Schema-first protobuf event and service contracts | 🟢 In use by Stock and Order; matcher contracts are next |
+| **Matcher** | Order book and matching; the future price source | 🟡 Engine, snapshots and the host process done; not connected to Kafka yet |
+| **Matcher gateway** | Connects the matcher to Kafka: commands, reports, snapshot files, replay | ⚪ Next |
 | **Portfolio** | Positions, balances, portfolio value | ⚪ Planned |
-| **Saga** | Orchestration of *place order → reserve funds → update portfolio* with compensations | ⚪ Planned |
 | **Identity** | Authentication and authorization (likely Keycloak) | ⚪ Planned |
 
 ## Architecture
@@ -31,9 +31,9 @@ flowchart LR
         Portfolio[("Portfolio\nplanned")]
     end
 
-    Matcher[("Matcher\nplanned")]
-    Saga[("Saga\nplanned")]
     Kafka{{"Kafka"}}
+    Gateway["Matcher gateway\nplanned"]
+    Matcher["Matcher\nin-memory order books"]
 
     Client -->|"quotes / metadata"| Stock
     Client -->|"place / cancel / query"| Order
@@ -41,21 +41,21 @@ flowchart LR
 
     Stock -- outbox --> Kafka
     Order -- outbox --> Kafka
-    Kafka -- "stock topics" --> Stock
-    Kafka -- "matcher reports" --> Order
-    Order -. "matcher commands" .-> Matcher
-    Matcher -. "execution reports" .-> Kafka
-    Kafka -. events .-> Saga
-    Saga -. commands .-> Portfolio
+    Kafka -- "stock events" --> Stock
+    Kafka -- "stock events, matcher reports" --> Order
+    Kafka -. "matcher commands" .-> Gateway
+    Gateway -. "execution reports" .-> Kafka
+    Gateway <-. "Unix socket" .-> Matcher
 
-    style Matcher stroke-dasharray: 4 3
-    style Saga stroke-dasharray: 4 3
+    style Gateway stroke-dasharray: 4 3
     style Portfolio stroke-dasharray: 4 3
 ```
 
-Every service owns its database. State changes and their outgoing messages are written in the same transaction (outbox); incoming messages are deduplicated (inbox) where the service needs it. Kafka messages are keyed so that per-entity order is preserved: `order-events-topic` is keyed by `OrderId`, and the planned `matcher-commands-topic` is keyed by instrument.
+Stock and Order each own their database. State changes and their outgoing messages are written in the same transaction (outbox); incoming messages are deduplicated (inbox) where the service needs it. Kafka messages are keyed so that per-entity order is preserved: `order-events-topic` is keyed by `OrderId`, and the planned `matcher-commands-topic` is keyed by instrument.
 
-Stock is not a saga participant: it publishes price and metadata events, and other services keep local replicas of them.
+Stock publishes price and metadata events, and other services keep local replicas of what they need: Order validates new orders against its own copy of the instruments.
+
+The matcher has no database and knows nothing about Kafka. It keeps order books in memory, and its state can be written to a snapshot and restored by a new process.
 
 ## Tech stack
 
@@ -69,6 +69,7 @@ Stock is not a saga participant: it publishes price and metadata events, and oth
 - **Hangfire** — cron-scheduled candle jobs in Stock
 - **Polly** — resilience around transient SQL errors
 - **OpenTelemetry** — traces, metrics and logs; correlation id on top of W3C trace context; Aspire dashboard for local viewing
+- **Unix domain sockets** with a small binary protocol — between the matcher and its gateway
 - **xUnit**, **Testcontainers** (SQL Server, Kafka) — integration tests against real dependencies
 - **Docker Compose** — local infrastructure and services
 
@@ -82,12 +83,17 @@ src/
 │   ├── Stock.Tests/
 │   ├── Order/                 # Order service (gRPC, EF Core, DDD aggregate)
 │   ├── Order.Tests/
+│   ├── Matcher.Core/          # matching engine: order books, order pool, index, snapshots
+│   ├── Matcher/               # matcher process: binary protocol over a Unix socket
+│   ├── Matcher.Tests/
+│   ├── Matcher.Benchmarks/
 │   ├── Messaging.Abstractions/  # consumer, middleware and serializer contracts
 │   ├── Messaging/             # Kafka host, topics, publishing and consuming pipelines
 │   ├── Messaging.Dapper/      # outbox / inbox / unit of work on Dapper
 │   ├── Messaging.EFCore/      # outbox / inbox / cleanup on EF Core
 │   ├── Messaging.Testing/     # SQL Server and Kafka fixtures for service tests
 │   └── Messaging*.Tests/      # library tests
+docs/perf/                     # performance investigations with measurements
 compose.yaml                   # local infrastructure and services
 ```
 
@@ -130,13 +136,33 @@ Implemented:
 - **Persistence** — EF Core with a `MessagePublishingInterceptor`, so domain events go into the outbox on `SaveChanges`. Migrations apply on start.
 - **gRPC API** — `OrderService` with `CreateOrder`, `RequestOrderCancel`, `GetById` and `GetListByUserId`. Bearer JWT authentication; the user id is taken from the token.
 - **Messaging** — publishes order events to `order-events-topic` (keyed by `OrderId`, protobuf). Consumes matcher execution reports (`OrderAccepted`, `OrderRejected`, `Fill`, `OrderExpired`, `OrderCanceled`, `CancelRejected`) from `matcher-execution-reports-topic` in consumer group `order-execution-reports-group`.
+- **Idempotent placement** — the client supplies the order id, so a repeated `CreateOrder` does not create a second order.
+- **Stock replica** — consumes Stock events into a local versioned copy, validates `CreateOrder` against it and returns the stock name in responses.
+- **Conflicts** — a duplicate key maps to `AlreadyExists` and a concurrent update to `Aborted`.
 - **Observability** — OpenTelemetry tracing and metrics, correlation middleware, Kafka health check.
 
-Planned for Order:
+Planned for Order: publishing place and cancel commands to `matcher-commands-topic`.
 
-- Instrument identifier is still a `Symbol` enum; it is moving to a `StockId` value object (Stock's Guid).
-- `ClientOrderId` for idempotent order placement, and `DbUpdateConcurrencyException` mapped to `Aborted` on cancel requests.
-- Matcher commands (`matcher-commands-topic`) in place of the current direct order flow.
+## Matcher
+
+The matcher is split into a library with the matching logic and a thin process around it.
+
+**Engine** ([Matcher.Core](src/Services/Matcher.Core)):
+
+- **Price-time priority** — limit and market orders with Day, GTC, IOC and FOK.
+- **Self-trade prevention** — the resting order is cancelled.
+- **Instruments** — can be added, closed and reopened at runtime. Closing expires Day orders and keeps GTC orders.
+- **Deterministic** — the same commands always produce the same events, so state can be rebuilt by replay.
+- **No allocations on the hot path** — orders live in a preallocated pool of structs, price levels in sorted arrays, and an open-addressing index finds an order by its id.
+- **Snapshots** — the whole state is written as raw bytes and restored into a new engine.
+
+**Process** ([Matcher](src/Services/Matcher)):
+
+- Listens on a Unix socket and serves one connection: a request frame in, a reply out. A reply ends with `End` or `Error`, and nothing before `End` may be published.
+- A GC watchdog stops the process if a collection happens during trading.
+- A test kills a real process, restores a new one from the snapshot and checks that it continues with the same events.
+
+The Kafka side is the job of a separate gateway process, which is not written yet, so the matcher is not part of `compose.yaml`.
 
 ## Messaging library
 
@@ -148,23 +174,23 @@ A shared library in `src/Services/Messaging*` used by every service.
 - **Messaging.EFCore** — the same outbox, inbox and cleanup on top of EF Core.
 - **Messaging.Testing** — SQL Server and Kafka fixtures, and `Published.OfTypeAsync<T>` for asserting published messages in service tests.
 
-In progress: keeping per-key order in the outbox (a row is claimed only when no earlier row with the same topic and key is pending), and Messaging metrics (age of the oldest pending outbox row, relay throughput, handler duration, retry and DLQ counters).
+The outbox keeps per-key order: a row is claimed only when no earlier row with the same topic and key is pending. Metrics cover processing duration, retries, dead letters and the age of the oldest pending outbox row.
 
 ## Topics
 
 | Topic | Key | Producer | Consumer |
 |---|---|---|---|
-| `stock-created-topic` | StockId | Stock | Stock |
-| `stock-status-toggled-topic` | StockId | Stock | Stock |
+| `stock-created-topic` | StockId | Stock | Stock, Order |
+| `stock-status-toggled-topic` | StockId | Stock | Stock, Order |
 | `price-topic` | StockId | Stock | Stock |
 | `price-change-requested-topic` | StockId | Stock | Stock |
-| `stock-name-changed-topic` | StockId | Stock | Stock |
-| `stock-trading-time-changed-topic` | StockId | Stock | Stock |
-| `order-events-topic` | OrderId | Order | Saga (planned) |
-| `matcher-commands-topic` | instrument id | Order | Matcher (planned) |
-| `matcher-execution-reports-topic` | not fixed yet | Matcher (planned) | Order |
+| `stock-name-changed-topic` | StockId | Stock | Stock, Order |
+| `stock-trading-time-changed-topic` | StockId | Stock | Stock, Order |
+| `order-events-topic` | OrderId | Order | none yet |
+| `matcher-commands-topic` (planned) | StockId | Order | Matcher gateway |
+| `matcher-execution-reports-topic` | not fixed yet | Matcher gateway (planned) | Order |
 
-Event contracts are protobuf. Stock's topics are consumed by Stock itself; the Order and matcher topics are shared between services.
+Event contracts are protobuf, except the matcher execution reports, which are JSON until the matcher contracts are written.
 
 ## Running locally
 
@@ -212,9 +238,10 @@ dotnet build TradingSystem.slnx
 dotnet test TradingSystem.slnx
 ```
 
-Without Docker, the Order domain and mapping tests can still run:
+Without Docker, the matcher tests and the Order domain and mapping tests can still run:
 
 ```bash
+dotnet test src/Services/Matcher.Tests
 dotnet test src/Services/Order.Tests --filter "FullyQualifiedName~Domain|FullyQualifiedName~Translator"
 ```
 
@@ -228,9 +255,9 @@ CI runs build and tests on every push to `main` and on pull requests (see [.gith
 
 ## What's next
 
-1. Finish the Order contract rework: instrument id as `StockId`, client order id for idempotent placement.
-2. Outbox per-key ordering, then Messaging metrics.
-3. Matcher: design of order book, commands and reports, then implementation in slices (order book → Kafka → integration with Order and Stock → end-to-end test).
+1. Matcher gateway: Kafka commands and reports, snapshot files, replay after a crash.
+2. Matcher commands from Order, and an end-to-end test of the whole order path.
+3. Matcher performance write-up in [docs/perf](docs/perf).
 4. Portfolio, Identity, and deployment.
 
 Deferred: reconciliation of stuck orders (needs the matcher), authentication in Stock (needs Identity), and redrive of messages from the dead-letter topics.
