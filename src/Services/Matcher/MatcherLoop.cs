@@ -7,7 +7,7 @@ using Matcher.Protocols;
 
 namespace Matcher;
 
-internal sealed class MatcherLoop(Stream input, Stream output, int readerMaxLength, int writerMaxLength)
+internal sealed class MatcherLoop(Stream input, Stream output, int readerMaxLength, int writerMaxLength, MemoryObserver? observer = null)
 {
     private readonly FrameReader _reader = new(input, readerMaxLength);
     private readonly FrameWriter _writer = new(output, writerMaxLength);
@@ -79,6 +79,8 @@ internal sealed class MatcherLoop(Stream input, Stream output, int readerMaxLeng
         if (start.Version != ProtocolVersion) return Fail(ErrorCode.VersionMismatch);
 
         _matchingEngine = new MatchingEngine(start.PoolCapacity, start.MaxLevels, start.MaxInstruments);
+        
+        observer?.Start();
         return _writer.TryWrite(MessageType.Ready, new ReadyMessage(MaxCommands));
     }
     
@@ -88,6 +90,8 @@ internal sealed class MatcherLoop(Stream input, Stream output, int readerMaxLeng
         if (MatchingEngine.Restore(message.Body, out _matchingEngine) != Errors.None)
             return Fail(ErrorCode.InvalidSnapshot);
 
+        observer?.Start();
+        
         return _writer.TryWrite(MessageType.Ready, new ReadyMessage(MaxCommands));
     }
 
@@ -96,8 +100,17 @@ internal sealed class MatcherLoop(Stream input, Stream output, int readerMaxLeng
         if (!message.TryRead<int>(out var maxCapacity)) return Fail(ErrorCode.InvalidLength);
         if (!Check()) return false;
         
-        var position = _matchingEngine!.AddInstrument(maxCapacity);
-        return _writer.TryWrite(MessageType.InstrumentPosition, position) || Fail(ErrorCode.MatcherError);
+        observer?.EnterCold();
+        try
+        {
+            var position = _matchingEngine!.AddInstrument(maxCapacity);
+            return _writer.TryWrite(MessageType.InstrumentPosition, position) || Fail(ErrorCode.MatcherError);
+        }
+        finally
+        {
+            observer?.ExitCold();
+        }
+        
     }
 
     private bool ProcessCloseInstrument(in Message message)
