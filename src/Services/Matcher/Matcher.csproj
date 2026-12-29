@@ -5,15 +5,15 @@
         <TargetFramework>net10.0</TargetFramework>
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="Confluent.Kafka" />
-        <PackageReference Include="Microsoft.Extensions.Hosting" />
+        <ProjectReference Include="..\Matcher.Core\Matcher.Core.csproj" />
     </ItemGroup>
 
     <ItemGroup>
-        <ProjectReference Include="..\Matcher.Core\Matcher.Core.csproj" />
+        <InternalsVisibleTo Include="Matcher.Tests" />
     </ItemGroup>
 
 </Project>
