@@ -250,6 +250,84 @@ public class MatcherLoopTests
         Assert.Equal(EventKind.Accepted, Assert.Single(Events(replies[4])).EventKind);
     }
 
+    [Theory]
+    [InlineData(0, 100, 2)]
+    [InlineData(-5, 100, 2)]
+    [InlineData(100, 0, 2)]
+    [InlineData(100, -5, 2)]
+    [InlineData(100, 100, -5)]
+    public void Run_StartWithInvalidSizes_FailsWithInvalidStart(int poolCapacity, int maxLevels, int maxInstruments)
+    {
+        AssertFails(ErrorCode.InvalidStart,
+            Frame(Message(MessageType.Start, new StartMessage(1, poolCapacity, maxLevels, maxInstruments))));
+    }
+
+    [Fact]
+    public void Run_NoCommandsInMessage_RepliesOnlyEnd()
+    {
+        var (exitCode, replies) = Run(
+            Frame(Message(MessageType.Start, ValidStart)),
+            Frame(Message<byte>(MessageType.Commands)));
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(2, replies.Count);
+        Assert.Empty(replies[1]);
+    }
+
+    [Fact]
+    public void Run_TooManyCommands_FailsWithInvalidLength()
+    {
+        var commands = Enumerable.Range(0, 1001).Select(_ => Order(OrderSide.Buy)).ToArray();
+
+        AssertFails(ErrorCode.InvalidLength,
+            Frame(Message(MessageType.Start, ValidStart)),
+            Frame(Message(MessageType.Commands, commands)));
+    }
+
+    [Theory]
+    [InlineData(64)]
+    [InlineData(128)]
+    [InlineData(150)]
+    public void Run_ReplyLargerThanWriterBuffer_IsSentInSeveralFrames(int writerMaxLength)
+    {
+        IncomingEvent[] commands = [Order(OrderSide.Buy), Order(OrderSide.Buy), Order(OrderSide.Sell)];
+        var input = new MemoryStream([
+            .. Frame(Message(MessageType.Start, ValidStart)),
+            .. Frame(Message(MessageType.Commands, commands)),
+            .. Frame(Message((MessageType)55, 1))
+        ]);
+        var output = new MemoryStream();
+
+        Assert.Equal(1, new MatcherLoop(input, output, MaxLength, writerMaxLength).Run());
+
+        output.Position = 0;
+        var reader = new FrameReader(output, writerMaxLength);
+        Assert.Equal(MessageType.Ready, Assert.Single(ReadReply(reader)!).Type);
+        Assert.Equal(Process(new MatchingEngine(100, 100, 2), commands), Events(ReadReply(reader)!));
+        Assert.Equal(MessageType.Error, Assert.Single(ReadReply(reader)!).Type);
+    }
+
+    [Fact]
+    public void Run_OpenInstrument_RepliesWithItsPosition()
+    {
+        var (exitCode, replies) = Run(
+            Frame(Message(MessageType.Start, ValidStart)),
+            Frame(Message(MessageType.OpenInstrument, 1u)));
+
+        Assert.Equal(0, exitCode);
+        var reply = Assert.Single(replies[1]);
+        Assert.Equal(MessageType.InstrumentPosition, reply.Type);
+        Assert.Equal(1u, MemoryMarshal.Read<uint>(reply.Body));
+    }
+
+    [Fact]
+    public void Run_OpenUnknownInstrument_FailsWithInvalidPosition()
+    {
+        AssertFails(ErrorCode.InvalidPosition,
+            Frame(Message(MessageType.Start, ValidStart)),
+            Frame(Message(MessageType.OpenInstrument, 2u)));
+    }
+
     [Fact]
     public async Task Run_OverSocket_RepliesToEachFrameBeforeNextIsSent()
     {
@@ -304,11 +382,21 @@ public class MatcherLoopTests
     {
         if (!reader.TryRead(out var body)) return null;
 
-        var reply = new List<(MessageType, byte[])>();
-        var messages = new MessageReader(body);
-        while (messages.TryRead(out var message, out _)) reply.Add((message.Header.Type, message.Body.ToArray()));
+        var reply = new List<(MessageType Type, byte[] Body)>();
+        while (true)
+        {
+            var messages = new MessageReader(body);
+            while (messages.TryRead(out var message, out _)) reply.Add((message.Header.Type, message.Body.ToArray()));
+            Assert.False(messages.IsCorrupted);
 
-        Assert.False(messages.IsCorrupted);
+            if (reply[^1].Type == MessageType.Error) return reply;
+            if (reply[^1].Type == MessageType.End) break;
+            Assert.True(reader.TryRead(out body), "Reply has neither End nor Error");
+        }
+
+        var end = MemoryMarshal.Read<EndMessage>(reply[^1].Body);
+        reply.RemoveAt(reply.Count - 1);
+        Assert.Equal(reply.Count(message => message.Type == MessageType.Events), end.EventsCount);
         return reply;
     }
 

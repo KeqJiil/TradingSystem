@@ -9,9 +9,9 @@ internal sealed class FrameWriter(Stream stream, int maxLength)
     private readonly byte[] _buffer = new byte[maxLength + 4];
     private int _position = 4;
     
-    public bool TryWrite<T>(MessageType type, in T message) where T : unmanaged
+    public void Write<T>(MessageType type, in T message) where T : unmanaged
     {
-        if (_buffer.Length - _position < Unsafe.SizeOf<MessageHeader>() + Unsafe.SizeOf<T>()) return false;
+        if (_buffer.Length - _position < Unsafe.SizeOf<MessageHeader>() + Unsafe.SizeOf<T>()) Flush();
         
         var header = new MessageHeader {Type = type, Size = Unsafe.SizeOf<T>()};
         
@@ -20,8 +20,6 @@ internal sealed class FrameWriter(Stream stream, int maxLength)
 
         MemoryMarshal.Write(_buffer.AsSpan(_position), message);
         _position += Unsafe.SizeOf<T>();
-
-        return true;
     }
 
     public bool TryWriteFrame(MessageType type, ReadOnlySpan<byte> body)

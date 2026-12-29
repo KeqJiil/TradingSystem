@@ -18,10 +18,10 @@ public class FrameWriterTests
         var error = new ErrorMessage(ErrorCode.InvalidSnapshot);
         var start = new StartMessage(1, 2, 3, 4);
 
-        Assert.True(writer.TryWrite(MessageType.Ready, ready));
-        Assert.True(writer.TryWrite(MessageType.Error, error));
+        writer.Write(MessageType.Ready, ready);
+        writer.Write(MessageType.Error, error);
         writer.Flush();
-        Assert.True(writer.TryWrite(MessageType.Start, start));
+        writer.Write(MessageType.Start, start);
         writer.Flush();
 
         stream.Position = 0;
@@ -43,12 +43,12 @@ public class FrameWriterTests
     }
 
     [Fact]
-    public void TryWrite_BeforeFlush_SendsNothing()
+    public void Write_BeforeFlush_SendsNothing()
     {
         var stream = new MemoryStream();
         var writer = new FrameWriter(stream, 100);
 
-        writer.TryWrite(MessageType.Ready, new ReadyMessage(1));
+        writer.Write(MessageType.Ready, new ReadyMessage(1));
 
         Assert.Equal(0, stream.Length);
     }
@@ -64,30 +64,38 @@ public class FrameWriterTests
     }
 
     [Fact]
-    public void TryWrite_NoSpaceLeft_ReturnsFalseAndKeepsWrittenMessages()
+    public void Write_NoSpaceLeft_SendsWrittenMessagesAndStartsNextFrame()
     {
         var stream = new MemoryStream();
         var writer = new FrameWriter(stream, ReadyMessageSize * 2 - 1);
-        var first = new ReadyMessage(1);
 
-        Assert.True(writer.TryWrite(MessageType.Ready, first));
-        Assert.False(writer.TryWrite(MessageType.Ready, new ReadyMessage(2)));
+        writer.Write(MessageType.Ready, new ReadyMessage(1));
+        writer.Write(MessageType.Ready, new ReadyMessage(2));
         writer.Flush();
 
         stream.Position = 0;
         var frames = new FrameReader(stream, 100);
-        Assert.True(frames.TryRead(out var body));
-        var messages = new MessageReader(body);
-        AssertNext(ref messages, MessageType.Ready, first);
-        AssertEnd(ref messages);
+        for (var i = 1; i <= 2; i++)
+        {
+            Assert.True(frames.TryRead(out var body));
+            var messages = new MessageReader(body);
+            AssertNext(ref messages, MessageType.Ready, new ReadyMessage(i));
+            AssertEnd(ref messages);
+        }
+
+        Assert.False(frames.TryRead(out _));
     }
 
     [Fact]
-    public void TryWrite_ExactlyMaxLength_ReturnsTrue()
+    public void Write_ExactlyMaxLength_StaysInOneFrame()
     {
-        var writer = new FrameWriter(new MemoryStream(), ReadyMessageSize);
+        var stream = new MemoryStream();
+        var writer = new FrameWriter(stream, ReadyMessageSize * 2);
 
-        Assert.True(writer.TryWrite(MessageType.Ready, new ReadyMessage(1)));
+        writer.Write(MessageType.Ready, new ReadyMessage(1));
+        writer.Write(MessageType.Ready, new ReadyMessage(2));
+
+        Assert.Equal(0, stream.Length);
     }
 
     [Fact]
@@ -110,7 +118,7 @@ public class FrameWriterTests
         for (var i = 0; i < count; i++)
         {
             stream.Position = 0;
-            writer.TryWrite(MessageType.Ready, new ReadyMessage(i));
+            writer.Write(MessageType.Ready, new ReadyMessage(i));
             writer.Flush();
 
             stream.Position = 0;

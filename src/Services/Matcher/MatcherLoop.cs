@@ -14,6 +14,7 @@ internal sealed class MatcherLoop(Stream input, Stream output, int readerMaxLeng
     private MatchingEngine? _matchingEngine;
     private const int ProtocolVersion = 1;
     private const int MaxCommands = 1000;
+    private int _eventsCount;
 
     public int Run()
     {
@@ -30,7 +31,9 @@ internal sealed class MatcherLoop(Stream input, Stream output, int readerMaxLeng
                 return 1;
             }
 
+            _writer.Write(MessageType.End, new EndMessage(_eventsCount));
             _writer.Flush();
+            _eventsCount = 0;
         }
 
         if (!_reader.IsCorrupted) return 0;
@@ -59,14 +62,13 @@ internal sealed class MatcherLoop(Stream input, Stream output, int readerMaxLeng
         if (!Check()) return false;
 
         var isRead = message.TryReadMany<IncomingEvent>(out var messages);
-        if (!isRead) return Fail(ErrorCode.InvalidLength);
+        if (!isRead || messages.Length > MaxCommands) return Fail(ErrorCode.InvalidLength);
 
         foreach (var command in messages)
         {
             var res = _matchingEngine!.Process(command);
 
-            var writeRes = WriteMatcherEvents(res);
-            if (!writeRes) return false;
+            WriteMatcherEvents(res);
         }
         
         return true;
@@ -77,11 +79,14 @@ internal sealed class MatcherLoop(Stream input, Stream output, int readerMaxLeng
         if (_matchingEngine is not null) return Fail(ErrorCode.UnexpectedMessage);
         if (!message.TryRead<StartMessage>(out var start)) return Fail(ErrorCode.InvalidLength);
         if (start.Version != ProtocolVersion) return Fail(ErrorCode.VersionMismatch);
+        if (start.PoolCapacity <= 0 || start.MaxLevels <= 0 || start.MaxInstruments < 0)
+            return Fail(ErrorCode.InvalidStart);
 
         _matchingEngine = new MatchingEngine(start.PoolCapacity, start.MaxLevels, start.MaxInstruments);
         
         observer?.Start();
-        return _writer.TryWrite(MessageType.Ready, new ReadyMessage(MaxCommands));
+        _writer.Write(MessageType.Ready, new ReadyMessage(MaxCommands));
+        return true;
     }
     
     private bool ProcessRestore(in Message message)
@@ -92,7 +97,8 @@ internal sealed class MatcherLoop(Stream input, Stream output, int readerMaxLeng
 
         observer?.Start();
         
-        return _writer.TryWrite(MessageType.Ready, new ReadyMessage(MaxCommands));
+        _writer.Write(MessageType.Ready, new ReadyMessage(MaxCommands));
+        return true;
     }
 
     private bool ProcessAddInstrument(in Message message)
@@ -104,7 +110,8 @@ internal sealed class MatcherLoop(Stream input, Stream output, int readerMaxLeng
         try
         {
             var position = _matchingEngine!.AddInstrument(maxCapacity);
-            return _writer.TryWrite(MessageType.InstrumentPosition, position) || Fail(ErrorCode.MatcherError);
+            _writer.Write(MessageType.InstrumentPosition, position);
+            return true;
         }
         finally
         {
@@ -119,19 +126,22 @@ internal sealed class MatcherLoop(Stream input, Stream output, int readerMaxLeng
         if (!Check()) return false;
         
         var res = _matchingEngine!.CloseInstrument(pos, out var events);
-        if (res != 0 || !_writer.TryWrite(MessageType.InstrumentClosed, pos)) return Fail(ErrorCode.MatcherCoreError);
+        if (res != 0) return Fail(ErrorCode.MatcherCoreError);
+        _writer.Write(MessageType.InstrumentClosed, pos);
 
-        return WriteMatcherEvents(events);
+        WriteMatcherEvents(events);
+        return true;
     }
 
     private bool ProcessOpenInstrument(in Message message)
     {
         if (!message.TryRead<uint>(out var pos)) return Fail(ErrorCode.InvalidLength);
         if (!Check()) return false;
-        var lastPos = _matchingEngine!.OpenInstrument(pos);
         
-        var writerRes = _writer.TryWrite(MessageType.InstrumentPosition, lastPos);
-        if (!writerRes) return Fail(ErrorCode.MatcherError);
+        var lastPos = _matchingEngine!.OpenInstrument(pos);
+        if (lastPos == -1) return Fail(ErrorCode.InvalidPosition);
+        
+        _writer.Write(MessageType.InstrumentPosition, pos);
 
         return true;
     }
@@ -166,20 +176,15 @@ internal sealed class MatcherLoop(Stream input, Stream output, int readerMaxLeng
         return true;
     }
 
-    private bool WriteMatcherEvents(ReadOnlySpan<MatcherEvent> res)
+    private void WriteMatcherEvents(ReadOnlySpan<MatcherEvent> events)
     {
-        foreach (var @event in res)
-        {
-            var writerRes = _writer.TryWrite(MessageType.Events, @event);
-            if (!writerRes) return Fail(ErrorCode.MatcherError);
-        }
-
-        return true;
+        foreach (var @event in events) _writer.Write(MessageType.Events, @event);
+        _eventsCount += events.Length;
     }
 
     private bool Fail(ErrorCode code)
     {
-        _writer.TryWrite(MessageType.Error, new ErrorMessage(code));
+        _writer.Write(MessageType.Error, new ErrorMessage(code));
         _writer.Flush();
         return false;
     }

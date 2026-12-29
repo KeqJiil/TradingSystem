@@ -9,5 +9,7 @@ public enum ErrorCode
     EngineIsNotCreated = 5,
     UnexpectedMessage = 6,
     MatcherError = 7,
-    MatcherCoreError = 8
+    MatcherCoreError = 8,
+    InvalidPosition = 9,
+    InvalidStart = 10
 }

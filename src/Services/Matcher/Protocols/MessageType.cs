@@ -15,5 +15,6 @@ public enum MessageType
     Snapshot = 103,
     Error = 104,
     InstrumentPosition = 105,
-    InstrumentClosed = 106
+    InstrumentClosed = 106,
+    End = 107
 }
