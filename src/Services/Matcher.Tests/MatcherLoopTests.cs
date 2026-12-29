@@ -12,8 +12,8 @@ namespace Matcher.Tests;
 
 public class MatcherLoopTests
 {
-    private const int MaxLength = 100_000;
-    private static readonly StartMessage ValidStart = new(1, 100, 100, 2);
+    internal const int MaxLength = 100_000;
+    internal static readonly StartMessage ValidStart = new(1, 100, 100, 2);
 
     [Fact]
     public void Run_NothingSent_ReturnsZeroWithoutReplies()
@@ -300,7 +300,7 @@ public class MatcherLoopTests
         return (exitCode, replies);
     }
 
-    private static List<(MessageType Type, byte[] Body)>? ReadReply(FrameReader reader)
+    internal static List<(MessageType Type, byte[] Body)>? ReadReply(FrameReader reader)
     {
         if (!reader.TryRead(out var body)) return null;
 
@@ -312,7 +312,7 @@ public class MatcherLoopTests
         return reply;
     }
 
-    private static MatcherEvent[] Events(List<(MessageType Type, byte[] Body)> reply)
+    internal static MatcherEvent[] Events(List<(MessageType Type, byte[] Body)> reply)
     {
         Assert.All(reply, message => Assert.Equal(MessageType.Events, message.Type));
         return reply.SelectMany(message => MemoryMarshal.Cast<byte, MatcherEvent>(message.Body).ToArray()).ToArray();
@@ -321,7 +321,7 @@ public class MatcherLoopTests
     private static MatcherEvent[] Process(MatchingEngine engine, IncomingEvent[] commands) =>
         commands.SelectMany(command => engine.Process(command).ToArray()).ToArray();
 
-    private static byte[] Message<T>(MessageType type, params T[] items) where T : unmanaged
+    internal static byte[] Message<T>(MessageType type, params T[] items) where T : unmanaged
     {
         var body = MemoryMarshal.AsBytes(items.AsSpan());
         var header = new byte[8];
@@ -329,14 +329,14 @@ public class MatcherLoopTests
         return [.. header, .. body];
     }
 
-    private static byte[] Frame(byte[] body)
+    internal static byte[] Frame(byte[] body)
     {
         var header = new byte[4];
         MemoryMarshal.Write(header, new FrameHeader(body.Length));
         return [.. header, .. body];
     }
 
-    private static IncomingEvent Order(OrderSide side, int stockIndex = 0) =>
+    internal static IncomingEvent Order(OrderSide side, int stockIndex = 0) =>
         new(Guid.NewGuid(), Guid.NewGuid(), 0, 100, stockIndex, 5, OrderType.Limit, side, TimeInForce.Gtc,
             IncomingEventKind.PlaceOrderRequest);
 }
