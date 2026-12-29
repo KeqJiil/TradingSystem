@@ -21,10 +21,10 @@ public sealed class MatcherProcessTests : IDisposable
         List<(MessageType Type, byte[] Body)> original;
 
         var killed = StartMatcher();
-        await using (var stream = await ConnectAsync(killed))
+        var (stream, reader, reply) = await ConnectAsync(killed, Frame(Message(MessageType.Start, ValidStart)));
+        await using (stream)
         {
-            var reader = new FrameReader(stream, MaxLength);
-            Assert.Equal(MessageType.Ready, Send(stream, reader, Frame(Message(MessageType.Start, ValidStart)))[0].Type);
+            Assert.Equal(MessageType.Ready, Assert.Single(reply).Type);
             Send(stream, reader, Frame(Message(MessageType.Commands, Order(OrderSide.Buy), Order(OrderSide.Buy))));
             snapshot = Assert.Single(Send(stream, reader, Frame(Message<byte>(MessageType.TakeSnapshot)))).Body;
             original = Send(stream, reader, after);
@@ -34,10 +34,10 @@ public sealed class MatcherProcessTests : IDisposable
         }
 
         var restored = StartMatcher();
-        await using (var stream = await ConnectAsync(restored))
+        (stream, reader, reply) = await ConnectAsync(restored, Frame(Message(MessageType.Restore, snapshot)));
+        await using (stream)
         {
-            var reader = new FrameReader(stream, MaxLength);
-            Assert.Equal(MessageType.Ready, Send(stream, reader, Frame(Message(MessageType.Restore, snapshot)))[0].Type);
+            Assert.Equal(MessageType.Ready, Assert.Single(reply).Type);
             Assert.Contains(Events(original), e => e.EventKind == EventKind.Filled);
             Assert.Equal(Events(original), Events(Send(stream, reader, after)));
         }
@@ -49,9 +49,8 @@ public sealed class MatcherProcessTests : IDisposable
     public async Task Process_InvalidMessage_RepliesErrorAndExitsWithOne()
     {
         var matcher = StartMatcher();
-        await using var stream = await ConnectAsync(matcher);
-
-        var reply = Send(stream, new FrameReader(stream, MaxLength), Frame(Message((MessageType)55, 1)));
+        var (stream, _, reply) = await ConnectAsync(matcher, Frame(Message((MessageType)55, 1)));
+        await using var _ = stream;
 
         Assert.Equal(MessageType.Error, Assert.Single(reply).Type);
         Assert.Equal(1, await ExitCodeAsync(matcher));
@@ -80,7 +79,8 @@ public sealed class MatcherProcessTests : IDisposable
         return process;
     }
 
-    private async Task<NetworkStream> ConnectAsync(Process matcher)
+    private async Task<(NetworkStream Stream, FrameReader Reader, List<(MessageType Type, byte[] Body)> Reply)>
+        ConnectAsync(Process matcher, byte[] firstFrame)
     {
         var path = Path.GetRelativePath(Environment.CurrentDirectory,
             Path.Combine(AppContext.BaseDirectory, _socketName));
@@ -92,9 +92,13 @@ public sealed class MatcherProcessTests : IDisposable
             try
             {
                 await socket.ConnectAsync(new UnixDomainSocketEndPoint(path));
-                return new NetworkStream(socket, ownsSocket: true) { ReadTimeout = 5000 };
+                var stream = new NetworkStream(socket, ownsSocket: true) { ReadTimeout = 5000 };
+                var reader = new FrameReader(stream, MaxLength);
+                stream.Write(firstFrame);
+                return (stream, reader, ReadReply(reader) ?? throw new IOException("Connection closed"));
             }
-            catch (SocketException) when (!matcher.HasExited && deadline.Elapsed < TimeSpan.FromSeconds(10))
+            catch (Exception e) when (e is SocketException or IOException && !matcher.HasExited &&
+                                      deadline.Elapsed < TimeSpan.FromSeconds(10))
             {
                 socket.Dispose();
                 await Task.Delay(20);
