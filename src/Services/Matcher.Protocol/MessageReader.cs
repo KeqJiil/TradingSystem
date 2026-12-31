@@ -1,10 +1,9 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using Matcher.Protocols;
 
-namespace Matcher;
+namespace Matcher.Protocols;
 
-internal ref struct MessageReader(ReadOnlySpan<byte> body)
+public ref struct MessageReader(ReadOnlySpan<byte> body)
 {
     public bool IsCorrupted { get; private set; }
     private ReadOnlySpan<byte> _rest = body;

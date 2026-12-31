@@ -1,10 +1,9 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using Matcher.Protocols;
 
-namespace Matcher;
+namespace Matcher.Protocols;
 
-internal sealed class FrameWriter(Stream stream, int maxLength)
+public sealed class FrameWriter(Stream stream, int maxLength)
 {
     private readonly byte[] _buffer = new byte[maxLength + 4];
     private int _position = 4;

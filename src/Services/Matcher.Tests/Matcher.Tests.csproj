@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Matcher.Core\Matcher.Core.csproj" />
+    <ProjectReference Include="..\Matcher.Protocol\Matcher.Protocol.csproj" />
     <ProjectReference Include="..\Matcher\Matcher.csproj" />
   </ItemGroup>
 

@@ -1,10 +1,9 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using Matcher.Protocols;
 
-namespace Matcher;
+namespace Matcher.Protocols;
 
-internal sealed class FrameReader(Stream stream, int maxLength)
+public sealed class FrameReader(Stream stream, int maxLength)
 {
     private readonly Stream _readStream = stream;
     private readonly int _maxLength = maxLength;
