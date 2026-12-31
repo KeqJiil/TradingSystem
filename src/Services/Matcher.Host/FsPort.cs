@@ -28,5 +28,42 @@ internal class FsPort
 
     public bool TryLoadLatest(out long offset, out ReadOnlySpan<byte> body)
     {
+        offset = -1;
+        body = new ReadOnlySpan<byte>();
+        
+        var files = Directory.GetFiles(_folder);
+
+        if (files.Length == 0)
+        {
+            return false;
+        }
+
+        string? latest = null;
+        var latestNumber = 0L;
+        for (var i = 0; i < files.Length; i++)
+        {
+            var res = Int64.TryParse(Path.GetFileName(files[i]), out var currNumber);
+            if (!res) continue;
+            
+            if (latest is null)
+            {
+                latest ??= files[i];
+                latestNumber = currNumber;
+                continue;
+            }
+            
+            if (latestNumber < currNumber)
+            {
+                latestNumber = currNumber;
+                latest = files[i];
+            }
+        }
+
+        if (latest is null) return false;
+
+        offset = latestNumber;
+        body = File.ReadAllBytes(latest!);
+
+        return true;
     }
 }
